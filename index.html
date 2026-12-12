@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#3a2420">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <title>Kasse – Jugendfeuerwehr Weihnachtsmarkt</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Sperrbildschirm -->
+  <div id="lock" class="lock">
+    <div class="lock-box">
+      <img src="icon.svg" alt="" class="lock-icon">
+      <h1>Kasse</h1>
+      <p class="muted">Bitte Passwort eingeben</p>
+      <div id="pinDots" class="pin-dots" aria-live="polite"></div>
+      <div id="pinPad" class="pin-pad">
+        <button data-k="1">1</button><button data-k="2">2</button><button data-k="3">3</button>
+        <button data-k="4">4</button><button data-k="5">5</button><button data-k="6">6</button>
+        <button data-k="7">7</button><button data-k="8">8</button><button data-k="9">9</button>
+        <button data-k="clear" class="muted-key">C</button><button data-k="0">0</button><button data-k="ok" class="ok-key">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <div class="brand">
+        <h1 id="title"></h1>
+        <span id="subtitle"></span>
+      </div>
+      <div class="top-actions">
+        <button id="editToggle" class="btn ghost" aria-pressed="false">Preise ändern</button>
+        <button id="lockBtn" class="btn ghost" aria-label="Sperren">Sperren</button>
+      </div>
+    </header>
+
+    <div id="overrideBanner" class="banner warn" hidden>
+      <span>Geänderte Preise aktiv</span>
+      <button id="resetPrices" class="btn small">Alle zurücksetzen</button>
+    </div>
+    <div id="editBanner" class="banner edit" hidden>
+      Bearbeitungsmodus: Kachel antippen, um den Preis zu ändern.
+    </div>
+
+    <main class="layout">
+      <section id="menu" class="menu" aria-label="Artikel"></section>
+
+      <aside id="cart" class="cart" aria-label="Bestellung">
+        <ul id="cartLines" class="lines"></ul>
+
+        <div class="total-row">
+          <span id="totalLabel">Zu zahlen</span>
+          <strong id="total">0,00 €</strong>
+        </div>
+
+        <div id="payBlock" class="pay">
+          <div class="pay-head">
+            <span>Gegeben</span>
+            <strong id="given">–</strong>
+          </div>
+          <div id="cashButtons" class="cash"></div>
+          <div class="pay-head change">
+            <span id="changeLabel">Rückgeld</span>
+            <strong id="change">–</strong>
+          </div>
+        </div>
+
+        <button id="done" class="btn primary big">Nächster Kunde</button>
+      </aside>
+    </main>
+
+    <!-- Mobile: Summenleiste -->
+    <button id="mobileBar" class="mobile-bar" type="button">
+      <span id="mobileCount">0 Artikel</span>
+      <strong id="mobileTotal">0,00 €</strong>
+      <span class="arrow">Zur Kasse ↓</span>
+    </button>
+  </div>
+
+  <dialog id="priceDialog">
+    <form id="priceForm" method="dialog">
+      <h3 id="priceName"></h3>
+      <p class="muted">Standardpreis: <span id="priceBase"></span></p>
+      <label class="field">
+        Neuer Preis in €
+        <input id="priceInput" inputmode="decimal" autocomplete="off" enterkeyhint="done">
+      </label>
+      <p id="priceError" class="error" hidden>Bitte einen gültigen Betrag eingeben, z. B. 2,50</p>
+      <div class="dlg-actions">
+        <button value="reset" class="btn">Standard</button>
+        <button value="cancel" class="btn">Abbrechen</button>
+        <button value="save" class="btn primary">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="items.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+{
+  "name": "Kasse – Jugendfeuerwehr Weihnachtsmarkt",
+  "short_name": "Kasse",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#3a2420",
+  "theme_color": "#3a2420",
+  "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

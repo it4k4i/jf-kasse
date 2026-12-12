@@ -1,0 +1,53 @@
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Seite zusammenstellen
+        env:
+          KASSE_PASSWORD: ${{ secrets.KASSE_PASSWORD }}
+        run: |
+          mkdir _site
+          cp index.html style.css app.js items.js sw.js icon.svg manifest.webmanifest _site/
+          touch _site/.nojekyll
+
+          # Cache-Version = Commit, damit Geräte Updates sofort bekommen
+          sed -i "s/__BUILD__/${GITHUB_SHA::8}/" _site/sw.js
+
+          # Optional: Passwort aus GitHub-Secret statt aus items.js
+          if [ -n "$KASSE_PASSWORD" ]; then
+            HASH=$(printf '%s' "$KASSE_PASSWORD" | sha256sum | cut -d' ' -f1)
+            sed -i -E "s/(passwordHash: \")[0-9a-f]{64}/\1${HASH}/" _site/items.js
+            echo "Passwort aus Secret KASSE_PASSWORD gesetzt."
+          fi
+
+          # Syntax-Check, damit eine kaputte items.js nicht live geht
+          node --check _site/items.js
+          node --check _site/app.js
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v4
