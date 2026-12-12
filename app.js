@@ -11,6 +11,7 @@
   const PRICE_KEY = `${PREFIX}:prices:v1`;
   const UNLOCK_KEY = `${PREFIX}:unlocked`;
   const THEME_KEY = "jfw-kasse:theme"; // Dark Mode gilt überall gleich
+  const CHECK_KEY = `${PREFIX}:checklist`; // Abhaken an/aus (nur dieses Gerät)
   const PFAND_ID = "__pfand";
   const RETURN_ID = "__return";
   const MENU_REFRESH_MS = 5 * 60 * 1000;
@@ -58,6 +59,7 @@
     if (pfandCents != null) basePfand = pfandCents;
     // Artikel, die es nicht mehr gibt, aus dem Warenkorb nehmen
     for (const id of [...state.cart.keys()]) if (!items.has(id)) state.cart.delete(id);
+    for (const id of [...state.ready.keys()]) if (!state.cart.has(id)) state.ready.delete(id);
     return true;
   }
 
@@ -81,8 +83,10 @@
   const pfandPrice = () => (has(overrides, PFAND_ID) ? overrides[PFAND_ID] : basePfand);
   const activeOverrides = () => Object.keys(overrides).filter((k) => k === PFAND_ID || items.has(k));
 
-  const state = { cart: new Map(), returns: 0, given: 0 };
+  // ready: Map(id → Anzahl schon fertig) – nur Anzeige, wird nicht gespeichert
+  const state = { cart: new Map(), returns: 0, given: 0, ready: new Map() };
   let editMode = false;
+  let checkMode = storage.get(CHECK_KEY) === true;
 
   const totals = () => Core.computeTotals(state.cart, state.returns, items, priceOf, pfandPrice());
 
@@ -159,9 +163,13 @@
     return wrap;
   }
 
-  function line({ name, sub, qtyNode, sum, className }) {
+  function line({ name, sub, qtyNode, sum, className, checkId }) {
     const li = el("li", className);
-    const n = el("span", "l-name", name);
+    const n = el(checkId ? "button" : "span", "l-name", name);
+    if (checkId) {
+      n.type = "button";
+      n.dataset.check = checkId;
+    }
     if (sub) n.append(el("span", "l-sub", sub));
     li.append(n, qtyNode || el("span"), el("span", "l-sum", sum));
     return li;
@@ -171,14 +179,31 @@
     const t = totals();
     const frag = document.createDocumentFragment();
 
+    let open = 0;
     for (const [id, qty] of state.cart) {
       const it = items.get(id);
-      frag.append(line({
+      const ready = Math.min(qty, state.ready.get(id) || 0);
+      open += qty - ready;
+      let sub = `je ${money(priceOf(id))}`;
+      if (checkMode && ready) sub += ready >= qty ? " · fertig" : ` · ${ready}/${qty} fertig`;
+      const li = line({
         name: it.name,
-        sub: `je ${money(priceOf(id))}`,
+        sub,
         qtyNode: stepper(id, qty),
         sum: money(priceOf(id) * qty),
-      }));
+        className: checkMode ? `check${ready >= qty ? " done" : ready ? " partial" : ""}` : null,
+        checkId: checkMode ? id : null,
+      });
+      if (checkMode) {
+        li.firstChild.setAttribute("aria-pressed", String(ready >= qty));
+        li.firstChild.setAttribute("aria-label", `${it.name}: ${ready} von ${qty} fertig – antippen zum Abhaken`);
+      }
+      frag.append(li);
+    }
+    if (checkMode && state.cart.size) {
+      const hint = el("li", `check-hint${open ? "" : " all"}`,
+        open ? `Noch offen: ${open} · Name antippen zum Abhaken` : "Alles fertig ✓");
+      frag.prepend(hint);
     }
     if (t.cups) {
       frag.append(line({
@@ -237,13 +262,30 @@
       const next = Math.min(Core.LIMITS.qtyMax, (state.cart.get(id) || 0) + delta);
       if (next > 0) state.cart.set(id, next);
       else state.cart.delete(id);
+      const ready = state.ready.get(id) || 0;
+      if (ready > next) {
+        if (next > 0) state.ready.set(id, next);
+        else state.ready.delete(id);
+      }
     }
     buzz();
     render();
   }
 
+  // Pro Tippen eins mehr fertig; nach "alles fertig" wieder auf 0
+  function toggleReady(id) {
+    const qty = state.cart.get(id);
+    if (!qty) return;
+    const next = (state.ready.get(id) || 0) + 1;
+    if (next > qty) state.ready.delete(id);
+    else state.ready.set(id, next);
+    buzz();
+    renderCart();
+  }
+
   function clearSale() {
     state.cart.clear();
+    state.ready.clear();
     state.returns = 0;
     state.given = 0;
     render();
@@ -321,8 +363,24 @@
 
   $("#cartLines").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-act]");
-    if (b) changeQty(b.dataset.id, b.dataset.act === "inc" ? 1 : -1);
+    if (b) { changeQty(b.dataset.id, b.dataset.act === "inc" ? 1 : -1); return; }
+    const c = e.target.closest("button[data-check]");
+    if (c && checkMode) toggleReady(c.dataset.check);
   });
+
+  function applyCheckMode() {
+    $("#checkToggle").setAttribute("aria-pressed", String(checkMode));
+    $("#cart").classList.toggle("checking", checkMode);
+  }
+
+  $("#checkToggle").addEventListener("click", () => {
+    checkMode = !checkMode;
+    if (!checkMode) state.ready.clear();
+    storage.set(CHECK_KEY, checkMode);
+    applyCheckMode();
+    renderCart();
+  });
+  applyCheckMode();
 
   function renderCashButtons() {
     const frag = document.createDocumentFragment();

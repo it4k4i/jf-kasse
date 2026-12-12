@@ -7,7 +7,9 @@ insert into public.menu_items (id, category, name, note, price_cents, pfand, sor
   ('gluehwein-rot',   'Heißes & Warmes',   'Roter Glühwein',   null,            250,  1, 10),
   ('gluehwein-apfel', 'Heißes & Warmes',   'Apfelglühwein',    null,            250,  1, 20),
   ('kinderpunsch',    'Heißes & Warmes',   'Kinderpunsch',     null,            200,  1, 30),
-  ('schuss',          'Heißes & Warmes',   '+ Schuss',         'Amaretto, Rum', 100,  0, 40),
+  ('gluehwein-rot-schuss',   'Mit Schuss', 'Roter Glühwein + Schuss', 'Amaretto / Rum', 350, 1, 34),
+  ('gluehwein-apfel-schuss', 'Mit Schuss', 'Apfelglühwein + Schuss',  'Amaretto / Rum', 350, 1, 36),
+  ('kinderpunsch-schuss',    'Mit Schuss', 'Kinderpunsch + Schuss',   'Amaretto / Rum', 300, 1, 38),
   ('augustiner-hell', 'Bier',              'Augustiner Hell',  '0,33 l',        250,  1, 50),
   ('likoer',          'Liköre & Schnäpse', 'Likör / Schnaps',
      'Black Moon · Kaiserbirn · Eierlikör · Koasa Nuss · Zwetschge · Haselnuss',  200,  1, 60),
@@ -15,6 +17,10 @@ insert into public.menu_items (id, category, name, note, price_cents, pfand, sor
 on conflict (id) do update set
   category = excluded.category, name = excluded.name, note = excluded.note,
   price_cents = excluded.price_cents, pfand = excluded.pfand, sort = excluded.sort;
+
+-- Früher gab es "+ Schuss" als einzelne Kachel. Ausblenden statt löschen,
+-- damit alte Verkäufe in der Auswertung erhalten bleiben.
+update public.menu_items set active = false where id = 'schuss';
 
 insert into public.settings (key, value) values ('pfand_cents', '100')
 on conflict (key) do update set value = excluded.value;

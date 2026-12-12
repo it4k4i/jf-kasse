@@ -657,3 +657,42 @@ def test_kasse_hat_keinen_reiter(page, base_url, sb):
 def _report_html():
     from conftest import _index_html
     return _index_html(True, "auswertung/index.html")
+
+
+def test_abhaken_nur_mit_schalter(page, base_url):
+    open_kasse(page, base_url)
+    tap(page, "gluehwein-rot", 2)
+    tap(page, "kinderpunsch")
+    # Aus: keine Haken, Name ist kein Knopf
+    expect(page.locator("#cartLines [data-check]")).to_have_count(0)
+    expect(page.locator("#cartLines .check-hint")).to_have_count(0)
+
+    page.click("#checkToggle")
+    expect(page.locator("#checkToggle")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#cartLines .check-hint")).to_contain_text("Noch offen: 3")
+    rot = page.locator('#cartLines [data-check="gluehwein-rot"]')
+    rot.click()
+    expect(rot).to_contain_text("1/2 fertig")
+    expect(page.locator("#cartLines .check-hint")).to_contain_text("Noch offen: 2")
+    rot.click()
+    expect(page.locator("#cartLines li.done")).to_have_count(1)
+    page.click('#cartLines [data-check="kinderpunsch"]')
+    expect(page.locator("#cartLines .check-hint")).to_have_text("Alles fertig ✓")
+    rot.click()                                       # nach "fertig" wieder auf 0
+    expect(page.locator("#cartLines li.done")).to_have_count(1)
+    rot.click(); rot.click()
+    # Menge verringern kürzt "fertig" mit
+    page.click('#cartLines button[data-act="dec"][data-id="gluehwein-rot"]')
+    expect(rot).to_contain_text("fertig")
+    expect(page.locator("#cartLines li.done")).to_have_count(2)
+    assert total(page) == "6,50 €"                   # Preise unverändert
+
+    # Schalter bleibt nach Neuladen an, Haken sind beim neuen Verkauf weg
+    page.click("#done")
+    page.reload()
+    expect(page.locator("#checkToggle")).to_have_attribute("aria-pressed", "true")
+    tap(page, "kinderpunsch")
+    expect(page.locator("#cartLines li.done")).to_have_count(0)
+
+    page.click("#checkToggle")
+    expect(page.locator("#cartLines [data-check]")).to_have_count(0)
