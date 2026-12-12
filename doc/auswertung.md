@@ -2,7 +2,7 @@
 
 **Adresse:** `https://<user>.github.io/<repo>/auswertung/`
 
-Anmelden kann sich hier nur der **Admin**. Supabase prüft das Passwort auf dem Server. Das ist ein echter Zugriffsschutz, anders als die PIN der Kasse.
+Anmelden kann sich hier nur der **Admin**. Ist in der Kasse auf demselben Gerät schon ein Admin angemeldet, gibt es dort den Reiter **Auswertung**, und die Anmeldung wird übernommen. Supabase prüft das Passwort auf dem Server. Das ist ein echter Zugriffsschutz, anders als die PIN der Kasse.
 
 - **Getrennte Rechte:** Der Benutzer `kasse` sieht keine Auswertung.
 - **Nur dieser Tab:** Die Anmeldung gilt nur im aktuellen Browser-Tab. Wird er geschlossen, muss man sich neu anmelden.

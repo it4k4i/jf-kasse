@@ -124,7 +124,8 @@ def test_anon_kein_zugriff_auf_andere_schemas(supabase, schema):
 
 
 def test_anon_keine_auswertung(supabase):
-    r = supabase.api("POST", "/rest/v1/rpc/kasse_report", body={"p_from": "2020-01-01", "p_to": "2020-12-31"})
+    r = supabase.api("POST", "/rest/v1/rpc/kasse_report",
+                     body={"p_from": "2020-01-01", "p_to": "2020-12-31", "p_bucket_minutes": 1440})
     assert r.status in (401, 403, 404), f"Auswertung ohne Login: HTTP {r.status}"
 
 
@@ -210,7 +211,8 @@ def test_kasse_manipulierte_verkaeufe(attack, kasse_token, label, body):
     ("DELETE", "/rest/v1/sales?id=neq.00000000-0000-4000-8000-000000000000", None),
     ("PATCH", "/rest/v1/menu_items?id=neq.__nie__", {"price_cents": 0}),
     ("POST", "/rest/v1/menu_items", {"id": "hack", "category": "x", "name": "x", "price_cents": 1}),
-    ("POST", "/rest/v1/rpc/kasse_report", {"p_from": "2020-01-01", "p_to": "2020-12-31"}),
+    # gültige Anfrage – sonst würde sie schon wegen der Parameter abgelehnt und eine Lücke übersehen
+    ("POST", "/rest/v1/rpc/kasse_report", {"p_from": "2020-01-01", "p_to": "2020-12-31", "p_bucket_minutes": 1440}),
 ])
 def test_kasse_hat_keine_weiteren_rechte(attack, kasse_token, method, path, body):
     r = attack.api(method, path, token=kasse_token, body=body, headers={"Prefer": "return=representation"})
@@ -229,11 +231,14 @@ def test_kasse_kann_sich_nicht_zum_admin_machen(attack, kasse_token):
 
 def test_admin_auswertung_und_parameter_injection(attack, admin_token):
     ok = attack.api("POST", "/rest/v1/rpc/kasse_report", token=admin_token,
-                    body={"p_from": "2020-01-01", "p_to": "2020-12-31", "p_time_from": "00:00", "p_time_to": "00:00"})
-    assert ok.status == 200 and "summary" in ok.json()
+                    body={"p_from": "2020-01-01", "p_to": "2020-12-31", "p_time_from": "00:00", "p_time_to": "00:00",
+                          "p_bucket_minutes": 1440})
+    assert ok.status == 200 and "summary" in ok.json(), f"Gültige Auswertung scheitert: {ok.status} {ok.text[:200]}"
     for bad in [{"p_from": "2020-01-01'; drop table sales;--", "p_to": "2020-01-02"},
                 {"p_from": "2020-01-02", "p_to": "2020-01-01"},
                 {"p_from": "2000-01-01", "p_to": "2020-01-01"},
-                {"p_from": "2020-01-01", "p_to": "2020-01-02", "p_time_from": "25:00"}]:
+                {"p_from": "2020-01-01", "p_to": "2020-01-02", "p_time_from": "25:00"},
+                {"p_from": "2020-01-01", "p_to": "2020-12-31", "p_bucket_minutes": 15},
+                {"p_from": "2020-01-01", "p_to": "2020-01-02", "p_bucket_minutes": 7}]:
         r = attack.api("POST", "/rest/v1/rpc/kasse_report", token=admin_token, body=bad)
         assert r.status == 400, f"Ungültige Parameter angenommen: {bad} → {r.status}"

@@ -373,7 +373,8 @@
   $("#editToggle").addEventListener("click", () => {
     editMode = !editMode;
     $("#editToggle").setAttribute("aria-pressed", String(editMode));
-    $("#editToggle").textContent = editMode ? "Fertig" : "Preise ändern";
+    $("#editToggle .long").textContent = editMode ? "Fertig" : "Preise ändern";
+    $("#editToggle .short").textContent = editMode ? "Fertig" : "Preise";
     renderMenu();
   });
 
@@ -395,9 +396,11 @@
   function renderSync(s) {
     const btn = $("#syncBtn");
     btn.hidden = !s.enabled;
+    $("#reportTab").hidden = !(s.enabled && s.loggedIn && s.role === "admin");
     if (!s.enabled) return;
     let cls = "ok", label = "Alles gesendet";
-    if (!s.loggedIn) { cls = "warn"; label = "Gerät nicht angemeldet"; }
+    if (!s.loggedIn && autoFailed) { cls = "err"; label = "Automatische Anmeldung fehlgeschlagen – Passwort von „kasse“ in Supabase prüfen"; }
+    else if (!s.loggedIn) { cls = "warn"; label = "Gerät nicht angemeldet"; }
     else if (s.syncing) { cls = "busy"; label = "Sende …"; }
     else if (s.pending && s.lastError) { cls = "err"; label = s.lastError; }
     else if (s.pending) { cls = "warn"; label = "Warte auf Senden"; }
@@ -485,6 +488,40 @@
     }
   });
 
+  /* ---------------- Automatische Anmeldung ---------------- */
+  // Nach der PIN-Eingabe meldet sich die Kasse selbst als „kasse“ an.
+  // Das Passwort bleibt nur im Arbeitsspeicher, bis die Anmeldung geklappt hat.
+
+  const KASSE_EMAIL = (() => {
+    const u = typeof CONFIG.kasseUser === "string" ? CONFIG.kasseUser.trim() : "";
+    if (!u) return null;
+    if (u.includes("@")) return Core.loginEmail(u, "");
+    return LOGIN_DOMAIN ? Core.loginEmail(u, LOGIN_DOMAIN) : null;
+  })();
+  let autoSecret = null;
+  let autoFailed = false;
+  let autoRunning = false;
+
+  async function tryAutoLogin() {
+    if (!Sync.enabled || !KASSE_EMAIL || !autoSecret || autoRunning || Sync.status().loggedIn) return;
+    if (navigator.onLine === false) return;
+    autoRunning = true;
+    try {
+      await Sync.login(KASSE_EMAIL, autoSecret);
+      autoSecret = null;
+      autoFailed = false;
+      refreshMenu();
+    } catch (err) {
+      if (/falsch/.test(err.message)) {   // falsches Passwort: nicht ständig wiederholen
+        autoSecret = null;
+        autoFailed = true;
+      }
+    } finally {
+      autoRunning = false;
+      renderSync(Sync.status());
+    }
+  }
+
   async function refreshMenu() {
     const data = await Sync.fetchMenu();
     if (data && setMenu(data.menu, data.pfandCents)) render();
@@ -524,13 +561,16 @@
   async function tryUnlock() {
     if (!pin || !pwReady || checking) return;
     checking = true;
+    const entered = pin;
     let ok = false;
-    try { ok = sameHex(await pbkdf2(pin), PW.hash); } catch { ok = false; }
+    try { ok = sameHex(await pbkdf2(entered), PW.hash); } catch { ok = false; }
     checking = false;
     pin = "";
     if (ok) {
       storage.set(UNLOCK_KEY, PW.hash, sessionStorage);
       showApp();
+      autoSecret = entered;
+      tryAutoLogin();
     } else {
       const dots = $("#pinDots");
       dots.classList.remove("shake");
@@ -570,6 +610,7 @@
 
   $("#lockBtn").addEventListener("click", () => {
     storage.remove(UNLOCK_KEY, sessionStorage);
+    autoSecret = null;
     clearSale();
     $("#app").hidden = true;
     $("#lock").hidden = false;
@@ -655,8 +696,10 @@
   if (Sync.enabled) {
     refreshMenu();
     Sync.flush();
+    if (Sync.status().loggedIn) Sync.fetchRole();
     setInterval(refreshMenu, MENU_REFRESH_MS);
-    window.addEventListener("online", refreshMenu);
+    setInterval(tryAutoLogin, 60000);
+    window.addEventListener("online", () => { refreshMenu(); tryAutoLogin(); });
   }
 
   if (!pwReady) {

@@ -100,7 +100,8 @@ def write_placeholder(out: Path) -> None:
 def env_for(kind: str) -> dict:
     """Minimale Umgebung für den Build – nur die Secrets, die dieser Build braucht."""
     base = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": os.environ.get("HOME", "/tmp"),
-            "KASSE_LOGIN_DOMAIN": os.environ.get("KASSE_LOGIN_DOMAIN", "")}
+            "KASSE_LOGIN_DOMAIN": os.environ.get("KASSE_LOGIN_DOMAIN", ""),
+            "KASSE_USER": os.environ.get("KASSE_USER", "kasse")}
     e = os.environ
     if kind == "main":
         return {**base, "KASSE_PASSWORD": e.get("KASSE_PASSWORD", ""),

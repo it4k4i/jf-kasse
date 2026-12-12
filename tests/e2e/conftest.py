@@ -75,6 +75,7 @@ class FakeSupabase:
         self.report_password = "admin-pw"
         self.report_calls = []
         self.login_emails = []
+        self.refresh_roles = {}
         self.report_data = {
             "summary": {"sales": 3, "total_cents": 4250, "pfand_in_cents": 1500, "pfand_back_cents": 200,
                         "pfand_out": 15, "pfand_back": 2},
@@ -104,9 +105,12 @@ class FakeSupabase:
             "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
         }
 
-    def _issue(self, n):
+    def _issue(self, n, admin=False):
         tok, ref = f"access-{n}", f"refresh-{n}"
         self.valid_tokens.add(tok)
+        if admin:
+            self.report_tokens.add(tok)
+        self.refresh_roles[ref] = admin
         return {"access_token": tok, "refresh_token": ref, "expires_in": 3600, "user": {"email": "kasse@test.de"}}
 
     # --- Router ---
@@ -129,14 +133,16 @@ class FakeSupabase:
             if q.get("grant_type") == ["password"]:
                 self.login_emails.append(data.get("email"))
                 if data.get("email") == "admin@test.de" and data.get("password") == self.report_password:
-                    tok = self._issue(len(self.valid_tokens) + 1)
-                    self.report_tokens.add(tok["access_token"])
-                    return self._json(route, 200, tok)
+                    return self._json(route, 200, self._issue(len(self.valid_tokens) + 1, admin=True))
                 if data.get("password") == self.password:
                     return self._json(route, 200, self._issue(len(self.valid_tokens) + 1))
                 return self._json(route, 400, {"error": "invalid_grant"})
             if q.get("grant_type") == ["refresh_token"]:
-                return self._json(route, 200, self._issue(len(self.valid_tokens) + 1))
+                ref = data.get("refresh_token")
+                if ref not in self.refresh_roles:
+                    return self._json(route, 400, {"error": "invalid_grant"})
+                admin = self.refresh_roles.pop(ref)          # Refresh-Token sind Einmal-Tokens
+                return self._json(route, 200, self._issue(len(self.valid_tokens) + 1, admin=admin))
         if url.path == "/auth/v1/logout":
             return route.fulfill(status=204, headers=self._cors())
 
@@ -144,6 +150,12 @@ class FakeSupabase:
             return self._json(route, 200, self.rows)
         if url.path == "/rest/v1/settings" and req.method == "GET":
             return self._json(route, 200, [{"key": "pfand_cents", "value": self.pfand_cents}])
+
+        if url.path == "/rest/v1/rpc/kasse_role" and req.method == "POST":
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ")
+            if tok not in self.valid_tokens:
+                return self._json(route, 401, {"message": "JWT expired"})
+            return self._json(route, 200, "admin" if tok in self.report_tokens else "kasse")
 
         if url.path == "/rest/v1/rpc/kasse_report" and req.method == "POST":
             tok = req.headers.get("authorization", "").removeprefix("Bearer ")
@@ -325,24 +337,43 @@ def _line_report():
     return rows
 
 
+_report_cache = {}
+
+
+def _coverage_result():
+    if "r" not in _report_cache:
+        rows = _line_report()
+        lines = ["Browser-Coverage (Zeilen):"]
+        tot_c = tot_t = 0
+        for name, c, t, missing in rows:
+            tot_c, tot_t = tot_c + c, tot_t + t
+            miss = ",".join(map(str, missing[:25])) + (" …" if len(missing) > 25 else "")
+            lines.append(f"  {name:10s} {100 * c / max(t, 1):6.1f} %  ({c}/{t})  fehlt: {miss}")
+        pct = 100 * tot_c / max(tot_t, 1)
+        lines.append(f"  {'gesamt':10s} {pct:6.1f} %")
+        _report_cache["r"] = ("\n".join(lines), pct)
+    return _report_cache["r"]
+
+
 def pytest_sessionfinish(session, exitstatus):
     if not _coverage:
         return
-    rows = _line_report()
-    lines = ["", "Browser-Coverage (Zeilen):"]
-    tot_c = tot_t = 0
-    for name, c, t, missing in rows:
-        tot_c, tot_t = tot_c + c, tot_t + t
-        miss = ",".join(map(str, missing[:25])) + (" …" if len(missing) > 25 else "")
-        lines.append(f"  {name:10s} {100 * c / max(t, 1):6.1f} %  ({c}/{t})  fehlt: {miss}")
-    pct = 100 * tot_c / max(tot_t, 1)
-    lines.append(f"  {'gesamt':10s} {pct:6.1f} %")
-    report = "\n".join(lines)
-    print(report)
+    report, pct = _coverage_result()
     out = ROOT / "coverage"
     out.mkdir(exist_ok=True)
     (out / "browser-coverage.txt").write_text(report + "\n", encoding="utf-8")
     minimum = float(os.environ.get("COVERAGE_MIN", "0"))
     if pct < minimum:
-        print(f"Coverage {pct:.1f} % liegt unter dem Minimum {minimum} %")
         session.exitstatus = 1
+
+
+def pytest_terminal_summary(terminalreporter):
+    # Erscheint auch ohne -s in der Ausgabe
+    if not _coverage:
+        return
+    report, pct = _coverage_result()
+    for line in report.splitlines():
+        terminalreporter.write_line(line)
+    minimum = float(os.environ.get("COVERAGE_MIN", "0"))
+    if pct < minimum:
+        terminalreporter.write_line(f"Coverage {pct:.1f} % liegt unter dem Minimum {minimum} %", red=True)

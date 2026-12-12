@@ -79,6 +79,19 @@ revoke all on function kasse_private.current_role(), kasse_private.is_allowed(),
 grant usage on schema kasse_private to authenticated;
 grant execute on function kasse_private.current_role(), kasse_private.is_allowed(), kasse_private.is_admin() to authenticated;
 
+-- Eigene Rolle abfragen (für den Reiter „Auswertung“ in der Kasse)
+create or replace function public.kasse_role()
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select kasse_private.current_role()
+$$;
+revoke all on function public.kasse_role() from public, anon;
+grant execute on function public.kasse_role() to authenticated;
+
 -- ---------------------------------------------------------------------
 -- Preisliste
 -- ---------------------------------------------------------------------
