@@ -7,7 +7,7 @@ import json
 import pytest
 from playwright.sync_api import expect
 
-from conftest import PIN, SB, collect_coverage, enter_pin, login, open_kasse, start_coverage, tap
+from conftest import PIN, SB, collect_coverage, enter_pin, login, open_kasse, reject_pin, start_coverage, tap
 
 XSS = '<img src=x onerror="window.__xss=1">'
 XSS2 = "<script>window.__xss=2</script>"
@@ -46,8 +46,7 @@ def wait_sent(page, timeout_ms=5000):
 
 def test_falsche_pin_wird_abgelehnt(page, base_url):
     open_kasse(page, base_url, unlock=False)
-    enter_pin(page, "123456")
-    page.wait_for_timeout(200)
+    reject_pin(page, "123456")
     expect(page.locator("#lock")).to_be_visible()
     expect(page.locator("#app")).to_be_hidden()
     enter_pin(page, PIN)

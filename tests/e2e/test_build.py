@@ -7,7 +7,7 @@ import re
 import pytest
 from playwright.sync_api import expect
 
-from conftest import PIN, SB, FakeSupabase, enter_pin, login, tap
+from conftest import PIN, SB, FakeSupabase, enter_pin, login, reject_pin, tap
 
 
 @pytest.fixture
@@ -51,8 +51,7 @@ def test_gebaute_seite_funktioniert_komplett(site):
 
 def test_gebaute_seite_falsches_passwort(site):
     page, _, _ = site
-    enter_pin(page, "000000")
-    page.wait_for_timeout(500)
+    reject_pin(page, "000000")
     expect(page.locator("#app")).to_be_hidden()
 
 
@@ -124,8 +123,7 @@ def test_vorschau_ist_markiert_und_getrennt(browser, site_with_preview):
     expect(page.locator(".preview-banner")).to_contain_text("feature-x")
     assert page.title().startswith("[VORSCHAU feature-x]")
     expect(page.locator("#lock")).to_be_visible()          # Entsperrung von main gilt hier nicht
-    enter_pin(page, PIN)                                    # main-Passwort funktioniert nicht
-    page.wait_for_timeout(400)
+    reject_pin(page, PIN)                                   # main-Passwort funktioniert nicht
     expect(page.locator("#app")).to_be_hidden()
     enter_pin(page, "4711")
     expect(page.locator("#app")).to_be_visible()

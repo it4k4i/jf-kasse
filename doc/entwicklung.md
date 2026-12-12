@@ -5,7 +5,7 @@
 Alle Tests lokal ausführen:
 
 ```sh
-pip install pytest playwright && python -m playwright install chromium
+pip install pytest pytest-xdist playwright && python -m playwright install chromium
 tools/test.sh
 ```
 
@@ -18,6 +18,8 @@ tools/test.sh
 | Deploy | Secret-Injection, service_role-Erkennung, gebaute Einzeldatei, CSP-Hashes, Branch-Vorschauen | pytest |
 | Live-Scan | Angriffe gegen das echte Deployment nach jedem Deploy ([Details](sicherheit.md#live-angriffs-scan-nach-jedem-deploy)); der Scanner selbst wird gegen 15 verwundbare Varianten getestet | pytest + Playwright |
 | Doku | Alle Links in README und `doc/` zeigen auf existierende Ziele | pytest |
+
+Mit `pytest-xdist` laufen die pytest-Tests parallel (ein Worker pro CPU-Kern); die Browser-Coverage der Worker wird am Ende zusammengeführt.
 
 Der Coverage-Bericht liegt nach jedem Lauf in `coverage/` bzw. als Artefakt in GitHub Actions.
 
