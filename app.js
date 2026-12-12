@@ -1,35 +1,33 @@
 (() => {
   "use strict";
 
-  const { CONFIG, MENU } = window;
-  const PRICE_KEY = "jfw-kasse:prices:v1";
-  const UNLOCK_KEY = "jfw-kasse:unlocked";
+  const { CONFIG } = window;
+  const Core = window.KasseCore;
+  const Sync = window.KasseSync;
+
+  const PREFIX = Core.storagePrefix(CONFIG);
+  const PREVIEW = Core.previewName(CONFIG);
+  const LOGIN_DOMAIN = Core.loginDomain(CONFIG);
+  const PRICE_KEY = `${PREFIX}:prices:v1`;
+  const UNLOCK_KEY = `${PREFIX}:unlocked`;
+  const THEME_KEY = "jfw-kasse:theme"; // Dark Mode gilt überall gleich
   const PFAND_ID = "__pfand";
   const RETURN_ID = "__return";
+  const MENU_REFRESH_MS = 5 * 60 * 1000;
 
   const $ = (sel) => document.querySelector(sel);
-  const toCents = (eur) => Math.round(Number(eur) * 100);
   const fmt = new Intl.NumberFormat("de-DE", { style: "currency", currency: CONFIG.currency || "EUR" });
   const money = (cents) => fmt.format(cents / 100);
+  const timeFmt = new Intl.DateTimeFormat("de-DE", { hour: "2-digit", minute: "2-digit" });
   const buzz = () => navigator.vibrate && navigator.vibrate(12);
 
+  // Alle Texte werden ausschließlich über textContent gesetzt – nie innerHTML.
   function el(tag, className, text) {
     const node = document.createElement(tag);
     if (className) node.className = className;
     if (text != null) node.textContent = text;
     return node;
   }
-
-  /* ---------------- Daten ---------------- */
-
-  const items = new Map();
-  for (const cat of MENU) {
-    for (const it of cat.items) {
-      if (items.has(it.id)) console.warn(`Doppelte Artikel-ID: "${it.id}"`);
-      items.set(it.id, { ...it, base: toCents(it.price), pfand: it.pfand || 0 });
-    }
-  }
-  const basePfand = toCents(CONFIG.pfand);
 
   const storage = {
     get(key, store = localStorage) {
@@ -43,33 +41,50 @@
     },
   };
 
-  // Preis-Overrides (nur auf diesem Gerät, im Browser gespeichert)
-  let overrides = storage.get(PRICE_KEY) || {};
-  for (const id of Object.keys(overrides)) {
-    if (id !== PFAND_ID && !items.has(id)) delete overrides[id]; // entfernte Artikel aufräumen
+  /* ---------------- Speisekarte ---------------- */
+
+  let menu = [];
+  let items = new Map();
+  let basePfand = 100;
+
+  function setMenu(newMenu, pfandCents) {
+    const valid = Core.validateMenu(newMenu);
+    if (!valid) return false;
+    menu = valid;
+    items = new Map();
+    for (const cat of menu) {
+      for (const it of cat.items) items.set(it.id, { ...it, base: Core.toCents(it.price) });
+    }
+    if (pfandCents != null) basePfand = pfandCents;
+    // Artikel, die es nicht mehr gibt, aus dem Warenkorb nehmen
+    for (const id of [...state.cart.keys()]) if (!items.has(id)) state.cart.delete(id);
+    return true;
   }
 
-  const priceOf = (id) => overrides[id] ?? items.get(id).base;
-  const pfandPrice = () => overrides[PFAND_ID] ?? basePfand;
-  const isOverridden = (id) => Object.prototype.hasOwnProperty.call(overrides, id);
+  // Lokale Notfall-Preise (nur dieses Gerät)
+  function loadOverrides() {
+    const raw = storage.get(PRICE_KEY);
+    const out = {};
+    if (raw && typeof raw === "object") {
+      for (const [k, v] of Object.entries(raw)) {
+        if ((k === PFAND_ID || Core.LIMITS.idPattern.test(k)) && Number.isInteger(v) && v >= 0 && v <= Core.LIMITS.priceMaxCents) {
+          out[k] = v;
+        }
+      }
+    }
+    return out;
+  }
+  let overrides = loadOverrides();
+  const has = (obj, k) => Object.prototype.hasOwnProperty.call(obj, k);
+
+  const priceOf = (id) => (has(overrides, id) ? overrides[id] : items.get(id).base);
+  const pfandPrice = () => (has(overrides, PFAND_ID) ? overrides[PFAND_ID] : basePfand);
+  const activeOverrides = () => Object.keys(overrides).filter((k) => k === PFAND_ID || items.has(k));
 
   const state = { cart: new Map(), returns: 0, given: 0 };
   let editMode = false;
 
-  /* ---------------- Berechnung ---------------- */
-
-  function totals() {
-    let goods = 0, cups = 0, count = 0;
-    for (const [id, qty] of state.cart) {
-      const it = items.get(id);
-      goods += priceOf(id) * qty;
-      cups += it.pfand * qty;
-      count += qty;
-    }
-    const pfand = cups * pfandPrice();
-    const refund = state.returns * pfandPrice();
-    return { goods, cups, count, pfand, refund, total: goods + pfand - refund };
-  }
+  const totals = () => Core.computeTotals(state.cart, state.returns, items, priceOf, pfandPrice());
 
   /* ---------------- Menü ---------------- */
 
@@ -89,11 +104,11 @@
   }
 
   function renderMenu() {
-    const menu = $("#menu");
-    menu.classList.toggle("editing", editMode);
+    const root = $("#menu");
+    root.classList.toggle("editing", editMode);
     const frag = document.createDocumentFragment();
 
-    for (const cat of MENU) {
+    for (const cat of menu) {
       const sec = el("section", "cat");
       sec.append(el("h2", null, cat.category));
       const grid = el("div", "grid");
@@ -104,7 +119,7 @@
           note: it.note,
           price: money(priceOf(id)),
           sub: it.pfand ? `+ ${money(it.pfand * pfandPrice())} Pfand` : null,
-          extraClass: isOverridden(id) ? "changed" : "",
+          extraClass: has(overrides, id) ? "changed" : "",
           qty: state.cart.get(id),
         }));
       }
@@ -119,14 +134,14 @@
       name: "Rückgabe",
       note: "Becher / Glas zurück",
       price: `− ${money(pfandPrice())}`,
-      extraClass: `return${isOverridden(PFAND_ID) ? " changed" : ""}`,
+      extraClass: `return${has(overrides, PFAND_ID) ? " changed" : ""}`,
       qty: state.returns,
     }));
     sec.append(grid);
     frag.append(sec);
 
-    menu.replaceChildren(frag);
-    $("#overrideBanner").hidden = Object.keys(overrides).length === 0;
+    root.replaceChildren(frag);
+    $("#overrideBanner").hidden = activeOverrides().length === 0;
     $("#editBanner").hidden = !editMode;
   }
 
@@ -154,7 +169,6 @@
 
   function renderCart() {
     const t = totals();
-    const list = $("#cartLines");
     const frag = document.createDocumentFragment();
 
     for (const [id, qty] of state.cart) {
@@ -168,10 +182,7 @@
     }
     if (t.cups) {
       frag.append(line({
-        name: "Pfand",
-        sub: `${t.cups} × ${money(pfandPrice())}`,
-        sum: money(t.pfand),
-        className: "pfand",
+        name: "Pfand", sub: `${t.cups} × ${money(pfandPrice())}`, sum: money(t.pfand), className: "pfand",
       }));
     }
     if (state.returns) {
@@ -183,20 +194,18 @@
         className: "ret",
       }));
     }
-    if (!frag.childNodes.length) {
-      frag.append(el("li", "empty", "Artikel antippen, um sie hinzuzufügen"));
-    }
-    list.replaceChildren(frag);
+    if (!frag.childNodes.length) frag.append(el("li", "empty", "Artikel antippen, um sie hinzuzufügen"));
+    $("#cartLines").replaceChildren(frag);
 
-    // Summe
     const payout = t.total < 0;
     $(".total-row").classList.toggle("payout", payout);
     $("#totalLabel").textContent = payout ? "Auszahlen" : "Zu zahlen";
     $("#total").textContent = money(Math.abs(t.total));
 
-    // Bezahlung / Rückgeld
     $("#payBlock").hidden = t.total <= 0;
-    $("#given").textContent = state.given ? money(state.given) : "–";
+    // Feld nur überschreiben, wenn gerade nicht darin getippt wird
+    const givenInput = $("#givenInput");
+    if (document.activeElement !== givenInput) givenInput.value = Core.centsToInput(state.given);
     const changeRow = $(".pay-head.change");
     if (!state.given) {
       $("#changeLabel").textContent = "Rückgeld";
@@ -212,7 +221,6 @@
       changeRow.classList.remove("missing");
     }
 
-    // Mobile-Leiste
     $("#mobileCount").textContent = `${t.count} Artikel${state.returns ? ` · ${state.returns} zurück` : ""}`;
     $("#mobileTotal").textContent = (payout ? "− " : "") + money(Math.abs(t.total));
   }
@@ -224,9 +232,9 @@
 
   function changeQty(id, delta) {
     if (id === RETURN_ID) {
-      state.returns = Math.max(0, state.returns + delta);
-    } else {
-      const next = (state.cart.get(id) || 0) + delta;
+      state.returns = Math.min(Core.LIMITS.returnsMax, Math.max(0, state.returns + delta));
+    } else if (items.has(id)) {
+      const next = Math.min(Core.LIMITS.qtyMax, (state.cart.get(id) || 0) + delta);
       if (next > 0) state.cart.set(id, next);
       else state.cart.delete(id);
     }
@@ -234,20 +242,36 @@
     render();
   }
 
-  function resetSale() {
+  function clearSale() {
     state.cart.clear();
     state.returns = 0;
     state.given = 0;
     render();
+  }
+
+  function finishSale() {
+    if (state.cart.size || state.returns) {
+      const sale = Core.buildSale({
+        cart: state.cart,
+        returns: state.returns,
+        itemsById: items,
+        priceOf,
+        pfandCents: pfandPrice(),
+        device: Sync.device().name,
+      });
+      Sync.record(sale);
+    }
+    clearSale();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
   /* ---------------- Preise bearbeiten ---------------- */
 
-  const dlg = $("#priceDialog");
+  const priceDlg = $("#priceDialog");
   let editingId = null;
 
   function openPriceDialog(id) {
+    if (id !== RETURN_ID && !items.has(id)) return;
     editingId = id === RETURN_ID ? PFAND_ID : id;
     const isPfand = editingId === PFAND_ID;
     const base = isPfand ? basePfand : items.get(id).base;
@@ -256,15 +280,15 @@
     $("#priceBase").textContent = money(base);
     $("#priceInput").value = (current / 100).toFixed(2).replace(".", ",");
     $("#priceError").hidden = true;
-    dlg.showModal();
+    priceDlg.showModal();
     $("#priceInput").select();
   }
 
-  function parseEuro(str) {
-    const s = String(str).trim().replace(/\s|€/g, "").replace(",", ".");
-    if (!/^\d{1,4}(\.\d{1,2})?$/.test(s)) return null;
-    return toCents(s);
-  }
+  // Nur Ziffern und ein Komma zulassen – schon beim Tippen
+  $("#priceInput").addEventListener("input", (e) => {
+    const clean = Core.sanitizeDecimal(e.target.value);
+    if (clean !== e.target.value) e.target.value = clean;
+  });
 
   $("#priceForm").addEventListener("submit", (e) => {
     const action = e.submitter ? e.submitter.value : "save";
@@ -272,7 +296,7 @@
     if (action === "reset") {
       delete overrides[editingId];
     } else {
-      const cents = parseEuro($("#priceInput").value);
+      const cents = Core.parseEuro($("#priceInput").value);
       if (cents == null) {
         e.preventDefault();
         $("#priceError").hidden = false;
@@ -301,13 +325,14 @@
   });
 
   function renderCashButtons() {
-    const wrap = $("#cashButtons");
     const frag = document.createDocumentFragment();
-    for (const eur of CONFIG.cashButtons) {
-      const label = Number.isInteger(eur) ? `${eur} €` : money(toCents(eur));
+    for (const eur of CONFIG.cashButtons || []) {
+      const cents = Core.toCents(eur);
+      if (!Number.isInteger(cents) || cents <= 0) continue;
+      const label = Number.isInteger(eur) ? `${eur} €` : money(cents);
       const b = el("button", null, `+${label}`);
       b.type = "button";
-      b.dataset.cash = String(toCents(eur));
+      b.dataset.cash = String(cents);
       frag.append(b);
     }
     const exact = el("button", "exact", "Passend");
@@ -316,7 +341,7 @@
     clear.type = "button"; clear.dataset.cash = "clear";
     clear.setAttribute("aria-label", "Gegeben zurücksetzen");
     frag.append(exact, clear);
-    wrap.replaceChildren(frag);
+    $("#cashButtons").replaceChildren(frag);
   }
 
   $("#cashButtons").addEventListener("click", (e) => {
@@ -325,12 +350,25 @@
     const v = b.dataset.cash;
     if (v === "clear") state.given = 0;
     else if (v === "exact") state.given = Math.max(0, totals().total);
-    else state.given += Number(v);
+    else state.given = Math.min(10000000, state.given + Number(v));
     buzz();
     renderCart();
   });
 
-  $("#done").addEventListener("click", resetSale);
+  // Gegebenen Betrag direkt eintippen: nur Ziffern + ein Komma
+  const givenInput = $("#givenInput");
+  givenInput.addEventListener("input", () => {
+    const clean = Core.sanitizeDecimal(givenInput.value);
+    if (clean !== givenInput.value) givenInput.value = clean;
+    const cents = Core.parseGiven(clean);
+    state.given = cents == null ? 0 : cents;
+    renderCart();
+  });
+  givenInput.addEventListener("focus", () => givenInput.select());
+  givenInput.addEventListener("blur", () => { givenInput.value = Core.centsToInput(state.given); });
+  givenInput.addEventListener("keydown", (e) => { if (e.key === "Enter") givenInput.blur(); });
+
+  $("#done").addEventListener("click", finishSale);
 
   $("#editToggle").addEventListener("click", () => {
     editMode = !editMode;
@@ -350,28 +388,148 @@
     $("#cart").scrollIntoView({ behavior: "smooth", block: "start" });
   });
 
+  /* ---------------- Synchronisierung ---------------- */
+
+  const syncDlg = $("#syncDialog");
+
+  function renderSync(s) {
+    const btn = $("#syncBtn");
+    btn.hidden = !s.enabled;
+    if (!s.enabled) return;
+    let cls = "ok", label = "Alles gesendet";
+    if (!s.loggedIn) { cls = "warn"; label = "Gerät nicht angemeldet"; }
+    else if (s.syncing) { cls = "busy"; label = "Sende …"; }
+    else if (s.pending && s.lastError) { cls = "err"; label = s.lastError; }
+    else if (s.pending) { cls = "warn"; label = "Warte auf Senden"; }
+    btn.dataset.state = cls;
+    btn.setAttribute("aria-label", `Synchronisierung: ${label}`);
+    $("#syncCount").textContent = s.pending ? String(s.pending) : "";
+
+    $("#syncState").textContent = label;
+    $("#syncPending").textContent = String(s.pending);
+    $("#syncLast").textContent = s.lastSync ? timeFmt.format(s.lastSync) + " Uhr" : "–";
+    $("#syncMenu").textContent = s.menuFetchedAt
+      ? `aus Supabase, Stand ${timeFmt.format(s.menuFetchedAt)} Uhr`
+      : "lokale Liste (items.js)";
+    const shown = s.email && LOGIN_DOMAIN && s.email.endsWith(`@${LOGIN_DOMAIN}`)
+      ? s.email.slice(0, -LOGIN_DOMAIN.length - 1) : s.email;
+    $("#syncUser").textContent = s.loggedIn ? (shown || "ja") : "nein";
+    $("#loginBlock").hidden = s.loggedIn;
+    $("#loginBtn").hidden = s.loggedIn;
+    $("#logoutBtn").hidden = !s.loggedIn;
+    $("#syncNowBtn").hidden = !s.loggedIn;
+  }
+
+  function showSyncError(msg) {
+    const e = $("#syncError");
+    e.textContent = msg || "";
+    e.hidden = !msg;
+  }
+
+  // Mit Login-Domain: Benutzername statt E-Mail
+  if (LOGIN_DOMAIN) {
+    const input = $("#loginEmail");
+    $("#loginEmailLabel").textContent = "Benutzername";
+    input.type = "text";
+    input.maxLength = 64;
+    input.placeholder = "z. B. kasse";
+    input.addEventListener("input", () => {
+      const clean = Core.sanitizeUsername(input.value);
+      if (clean !== input.value) input.value = clean;
+    });
+  }
+
+  $("#syncBtn").addEventListener("click", () => {
+    showSyncError(Sync.status().lastError);
+    $("#deviceName").value = Sync.device().name;
+    $("#loginPassword").value = "";
+    syncDlg.showModal();
+  });
+
+  $("#syncForm").addEventListener("submit", async (e) => {
+    const action = e.submitter ? e.submitter.value : "close";
+    const name = $("#deviceName").value;
+    if (name !== Sync.device().name && !Sync.setDeviceName(name)) {
+      e.preventDefault();
+      showSyncError("Gerätename: 1–40 Zeichen");
+      return;
+    }
+    if (action === "logout") {
+      if (Sync.status().pending && !confirm("Es gibt noch nicht gesendete Verkäufe. Trotzdem abmelden? (Sie bleiben gespeichert)")) {
+        e.preventDefault();
+      } else {
+        Sync.logout();
+      }
+    } else if (action === "sync") {
+      e.preventDefault();
+      showSyncError("");
+      await Sync.flush();
+      showSyncError(Sync.status().lastError);
+    } else if (action === "login") {
+      e.preventDefault();
+      const btn = $("#loginBtn");
+      btn.disabled = true;
+      showSyncError("");
+      try {
+        const email = Core.loginEmail($("#loginEmail").value, LOGIN_DOMAIN);
+        if (!email) throw new Error(LOGIN_DOMAIN ? "Benutzername: nur a–z, 0–9, . - _" : "Bitte gültige E-Mail eingeben");
+        await Sync.login(email, $("#loginPassword").value);
+        $("#loginPassword").value = "";
+        refreshMenu();
+        syncDlg.close();
+      } catch (err) {
+        showSyncError(err.message);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+  });
+
+  async function refreshMenu() {
+    const data = await Sync.fetchMenu();
+    if (data && setMenu(data.menu, data.pfandCents)) render();
+  }
+
   /* ---------------- Passwort ---------------- */
-  // Hinweis: reine Client-Sperre (statische Seite). Hält Unbefugte vom
-  // Bedienen ab, ist aber kein Schutz für geheime Daten.
+  // Reine Client-Sperre (statische Seite): hält Unbefugte vom Bedienen ab.
+  // Die Datenbank ist separat über Supabase-Login + Row Level Security geschützt.
 
   let pin = "";
+  const PW = CONFIG.password || {};
+  const pwReady = /^[0-9a-f]{32}$/.test(PW.salt || "") && /^[0-9a-f]{64}$/.test(PW.hash || "") &&
+    Number.isInteger(PW.iterations) && PW.iterations >= 10000;
 
-  async function sha256(text) {
-    const data = new TextEncoder().encode(text);
-    const hash = await crypto.subtle.digest("SHA-256", data);
-    return [...new Uint8Array(hash)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const hexToBytes = (hex) => new Uint8Array(hex.match(/../g).map((h) => parseInt(h, 16)));
+
+  async function pbkdf2(text) {
+    const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(text), "PBKDF2", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt: hexToBytes(PW.salt), iterations: PW.iterations, hash: "SHA-256" }, key, 256);
+    return [...new Uint8Array(bits)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  }
+
+  // Vergleich ohne frühen Abbruch
+  function sameHex(a, b) {
+    if (a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
   }
 
   function renderPin() {
     $("#pinDots").replaceChildren(...[...pin].map(() => el("span")));
   }
 
+  let checking = false;
   async function tryUnlock() {
-    if (!pin) return;
-    const ok = (await sha256(pin)) === CONFIG.passwordHash;
+    if (!pin || !pwReady || checking) return;
+    checking = true;
+    let ok = false;
+    try { ok = sameHex(await pbkdf2(pin), PW.hash); } catch { ok = false; }
+    checking = false;
     pin = "";
     if (ok) {
-      storage.set(UNLOCK_KEY, CONFIG.passwordHash, sessionStorage);
+      storage.set(UNLOCK_KEY, PW.hash, sessionStorage);
       showApp();
     } else {
       const dots = $("#pinDots");
@@ -386,7 +544,7 @@
   function pinKey(k) {
     if (k === "clear") pin = "";
     else if (k === "ok") return void tryUnlock();
-    else if (pin.length < 12) pin += k;
+    else if (/^\d$/.test(k) && pin.length < 12) pin += k;
     buzz();
     renderPin();
   }
@@ -410,20 +568,17 @@
     requestWakeLock();
   }
 
-  function lock() {
+  $("#lockBtn").addEventListener("click", () => {
     storage.remove(UNLOCK_KEY, sessionStorage);
-    resetSale();
+    clearSale();
     $("#app").hidden = true;
     $("#lock").hidden = false;
     renderPin();
-  }
-
-  $("#lockBtn").addEventListener("click", lock);
+  });
 
   /* ---------------- Dark Mode ---------------- */
   // Bewusst defensiv: Ein Fehler hier darf niemals die Kasse blockieren.
 
-  const THEME_KEY = "jfw-kasse:theme";
   const root = document.documentElement;
   const themeBtn = $("#themeToggle");
   const metaTheme = document.querySelector('meta[name="theme-color"]');
@@ -449,14 +604,11 @@
       applyTheme(next);
     });
   }
-
-  // Systemwechsel übernehmen, solange nicht manuell gewählt wurde
   if (darkQuery) {
     const onSystemChange = (e) => { if (!savedTheme()) applyTheme(e.matches ? "dark" : "light"); };
     if (darkQuery.addEventListener) darkQuery.addEventListener("change", onSystemChange);
-    else if (darkQuery.addListener) darkQuery.addListener(onSystemChange); // ältere iPhones
+    else if (darkQuery.addListener) darkQuery.addListener(onSystemChange);
   }
-
   applyTheme(savedTheme() || (darkQuery && darkQuery.matches ? "dark" : "light"));
 
   /* ---------------- Bildschirm wach halten ---------------- */
@@ -478,13 +630,47 @@
 
   $("#title").textContent = CONFIG.title;
   $("#subtitle").textContent = CONFIG.subtitle;
+
+  if (PREVIEW) {
+    // Unübersehbar markieren, damit niemand am Markt die Testversion benutzt
+    const bar = el("div", "preview-banner", `VORSCHAU · ${PREVIEW} · Testdaten`);
+    bar.setAttribute("role", "status");
+    document.body.prepend(bar);
+    root.classList.add("is-preview");
+    document.title = `[VORSCHAU ${PREVIEW}] ${document.title}`;
+  }
+
+  // 1. Sofort starten: zuletzt geladene Preisliste, sonst items.js
+  const cached = Sync.cachedMenu();
+  if (!(cached && setMenu(cached.menu, cached.pfandCents))) {
+    setMenu(window.MENU, Core.toCents(CONFIG.pfand));
+  }
+  if (cached && cached.pfandCents == null) basePfand = Core.toCents(CONFIG.pfand);
+
   renderCashButtons();
   render();
+  Sync.subscribe(renderSync);
 
-  if (storage.get(UNLOCK_KEY, sessionStorage) === CONFIG.passwordHash) showApp();
-  else renderPin();
+  // 2. Im Hintergrund aktualisieren (nur wenn Supabase eingerichtet)
+  if (Sync.enabled) {
+    refreshMenu();
+    Sync.flush();
+    setInterval(refreshMenu, MENU_REFRESH_MS);
+    window.addEventListener("online", refreshMenu);
+  }
 
-  if ("serviceWorker" in navigator && location.protocol === "https:") {
+  if (!pwReady) {
+    // Ohne eingerichtetes Passwort bleibt die Kasse gesperrt
+    $("#lock .muted").textContent = "Kein Passwort eingerichtet (GitHub-Secret KASSE_PASSWORD fehlt)";
+    $("#pinPad").hidden = true;
+  } else if (storage.get(UNLOCK_KEY, sessionStorage) === PW.hash) {
+    showApp();
+  } else {
+    renderPin();
+  }
+
+  // Nur in sicheren Kontexten (HTTPS bzw. localhost) – dort erlauben Browser Service Worker
+  if ("serviceWorker" in navigator && window.isSecureContext) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
 })();

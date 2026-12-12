@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.supabase.co; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#3a2420">
+  <title>Auswertung – Kasse</title>
+  <link rel="icon" href="../icon.svg" type="image/svg+xml">
+  <script src="../theme.js?v=__BUILD__"></script>
+  <link rel="stylesheet" href="../style.css?v=__BUILD__">
+</head>
+<body class="report">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Auswertung</h1>
+      <span id="subtitle"></span>
+    </div>
+    <div class="top-actions">
+      <button id="themeToggle" class="btn ghost icon" type="button" aria-label="Dark Mode umschalten">◐</button>
+      <button id="logoutBtn" class="btn ghost" type="button" hidden>Abmelden</button>
+    </div>
+  </header>
+
+  <!-- Anmeldung -->
+  <main id="loginView" class="report-main">
+    <form id="loginForm" class="card login-card" autocomplete="on" novalidate>
+      <h2>Anmelden</h2>
+      <p class="muted">Nur für Admins.</p>
+      <label class="field"><span id="emailLabel">E-Mail</span>
+        <input id="email" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="200" required>
+      </label>
+      <label class="field">Passwort
+        <input id="password" type="password" autocomplete="current-password" maxlength="200" required>
+      </label>
+      <p id="loginError" class="error" hidden></p>
+      <button class="btn primary big" type="submit">Anmelden</button>
+    </form>
+    <p id="notConfigured" class="error" hidden>Supabase ist für diese Seite nicht eingerichtet.</p>
+  </main>
+
+  <!-- Auswertung -->
+  <main id="reportView" class="report-main" hidden>
+    <form id="filterForm" class="card filters" novalidate>
+      <div class="presets" id="presets">
+        <button type="button" class="btn small" data-preset="today">Heute</button>
+        <button type="button" class="btn small" data-preset="yesterday">Gestern</button>
+        <button type="button" class="btn small" data-preset="7days">Letzte 7 Tage</button>
+        <button type="button" class="btn small" data-preset="30days">Letzte 30 Tage</button>
+      </div>
+      <div class="filter-grid">
+        <label class="field">Von Tag <input id="fromDate" type="date" required></label>
+        <label class="field">Bis Tag <input id="toDate" type="date" required></label>
+        <label class="field">Uhrzeit von <input id="timeFrom" type="time" step="60" value="00:00" required></label>
+        <label class="field">Uhrzeit bis <input id="timeTo" type="time" step="60" value="00:00" required></label>
+      </div>
+      <p class="muted hint">Die Uhrzeit gilt für jeden gewählten Tag. 00:00–00:00 = ganzer Tag, 22:00–02:00 geht über Mitternacht.</p>
+      <p id="filterError" class="error" hidden></p>
+      <button class="btn primary" type="submit" id="showBtn">Anzeigen</button>
+    </form>
+
+    <p id="status" class="muted status" aria-live="polite"></p>
+
+    <section id="results" hidden>
+      <div class="kpis" id="kpis"></div>
+
+      <div class="card" id="timeline">
+        <h2>Verlauf</h2>
+        <div class="tl-controls">
+          <div class="seg" id="tlMetric" role="group" aria-label="Wert">
+            <button type="button" data-metric="qty" aria-pressed="true">Stück</button>
+            <button type="button" data-metric="cents" aria-pressed="false">Umsatz</button>
+          </div>
+          <label class="tl-select">Intervall
+            <select id="tlBucket">
+              <option value="auto">Automatisch</option>
+              <option value="15">15 Minuten</option>
+              <option value="30">30 Minuten</option>
+              <option value="60">1 Stunde</option>
+              <option value="1440">Tag</option>
+            </select>
+          </label>
+          <label class="tl-check"><input type="checkbox" id="tlCumulative"> Aufsummiert</label>
+        </div>
+        <p class="muted hint">Artikel antippen, um sie ein- oder auszublenden:</p>
+        <div id="tlItems" class="chips"></div>
+        <div id="tlChart" class="tl-chart"></div>
+      </div>
+
+      <div class="card">
+        <h2>Artikel</h2>
+        <div id="itemBars" class="hbars"></div>
+        <table class="table" id="itemTable">
+          <thead><tr><th>Artikel</th><th class="num">Stück</th><th class="num">Umsatz</th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <button id="csvBtn" class="btn small" type="button">Als CSV herunterladen</button>
+      </div>
+
+      <div class="card">
+        <h2>Uhrzeit</h2>
+        <p class="muted">Verkaufte Artikel je Stunde (über alle gewählten Tage)</p>
+        <div id="hourChart" class="vbars"></div>
+      </div>
+
+      <div class="card">
+        <h2>Tage</h2>
+        <table class="table" id="dayTable">
+          <thead><tr><th>Tag</th><th class="num">Verkäufe</th><th class="num">Artikel</th><th class="num">Kasse</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Geräte</h2>
+        <table class="table" id="deviceTable">
+          <thead><tr><th>Gerät</th><th class="num">Verkäufe</th><th class="num">Kasse</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="../items.js?v=__BUILD__"></script>
+  <script src="../core.js?v=__BUILD__"></script>
+  <script src="../report.js?v=__BUILD__"></script>
+</body>
+</html>

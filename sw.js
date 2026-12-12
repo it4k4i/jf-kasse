@@ -1,15 +1,11 @@
 // Offline-Cache: Netz zuerst, bei fehlendem Internet aus dem Cache.
 // __BUILD__ wird beim Deploy durch die Commit-ID ersetzt.
-const CACHE = "jfw-kasse-__BUILD__";
-const ASSETS = [
-  "./",
-  "./index.html",
-  "./style.css",
-  "./app.js",
-  "./items.js",
-  "./icon.svg",
-  "./manifest.webmanifest",
-];
+// __SCOPE__ = "main" oder Name der Branch-Vorschau. Alle Versionen teilen sich
+// denselben Browser-Cache-Speicher, daher räumt jede nur ihre eigenen Caches auf.
+const SCOPE = "jfw-kasse-__SCOPE__-";
+const CACHE = SCOPE + "__BUILD__";
+// Die gebaute Seite ist EINE Datei – dadurch immer ein zusammenpassender Stand.
+const ASSETS = ["./", "./index.html", "./icon.svg", "./manifest.webmanifest"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(ASSETS)));
@@ -19,7 +15,7 @@ self.addEventListener("install", (event) => {
 self.addEventListener("activate", (event) => {
   event.waitUntil(
     caches.keys().then((keys) =>
-      Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))
+      Promise.all(keys.filter((k) => k.startsWith(SCOPE) && k !== CACHE).map((k) => caches.delete(k)))
     )
   );
   self.clients.claim();
@@ -27,7 +23,10 @@ self.addEventListener("activate", (event) => {
 
 self.addEventListener("fetch", (event) => {
   const req = event.request;
-  if (req.method !== "GET" || new URL(req.url).origin !== location.origin) return;
+  const url = new URL(req.url);
+  if (req.method !== "GET" || url.origin !== location.origin) return;
+  // Branch-Vorschauen unter ./preview/ gehören nicht zu dieser Version
+  if (url.href.startsWith(self.registration.scope + "preview/")) return;
   event.respondWith(
     fetch(req, { cache: "no-cache" }) // immer beim Server nachfragen, nie veralteter HTTP-Cache
       .then((res) => {

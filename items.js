@@ -2,6 +2,10 @@
  * ============================================================
  *  Getränkekarte & Einstellungen
  * ============================================================
+ *  Ist Supabase eingerichtet, kommt die Preisliste aus der Datenbank
+ *  (Tabelle menu_items). Diese Liste hier ist dann nur der Notfall-
+ *  Fallback, falls ein Gerät noch nie online war.
+ * ------------------------------------------------------------
  *  Neuen Artikel hinzufügen: eine Zeile in die passende Kategorie kopieren
  *  und anpassen. Neue Kategorie: einen weiteren { category, items } Block.
  *
@@ -26,11 +30,23 @@ window.CONFIG = {
   // Schnellwahl-Buttons für das gegebene Geld (Euro)
   cashButtons: [0.5, 1, 2, 5, 10, 20, 50],
 
-  // SHA-256-Hash des Passworts (Standard: 112112).
-  // Neuen Hash erzeugen:  echo -n "NEUESPASSWORT" | sha256sum
-  // Alternativ das GitHub-Secret KASSE_PASSWORD setzen – dann ersetzt der
-  // Deploy-Workflow diesen Wert automatisch.
-  passwordHash: "c899ed0bd28dd27b2db3326cdba134627a4f32ee642ce52a03e3b71a62b4b029",
+  // Kassen-Passwort: wird beim Deploy aus dem GitHub-Secret KASSE_PASSWORD
+  // als PBKDF2-Hash (mit zufälligem Salt) eingesetzt. Im Repo bleibt es leer.
+  password: { salt: "", hash: "", iterations: 0 },
+
+  // Supabase – leer lassen = ohne Backend.
+  // Werden beim Deploy aus den GitHub-Secrets SUPABASE_URL und
+  // SUPABASE_ANON_KEY eingesetzt. Der anon/publishable Key ist dafür gedacht,
+  // im Browser zu stehen; geschützt wird über Row Level Security.
+  supabaseUrl: "",
+  supabaseAnonKey: "",
+
+  // Login-Domain (optional, GitHub-Secret KASSE_LOGIN_DOMAIN): Ist sie gesetzt,
+  // tippt man beim Anmelden nur "kasse" statt "kasse@domain.de".
+  loginDomain: "",
+
+  // Wird nur beim Bauen einer Branch-Vorschau gesetzt – nicht von Hand ändern.
+  preview: "",
 };
 
 window.MENU = [

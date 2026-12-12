@@ -1,49 +1,112 @@
-name: Deploy to GitHub Pages
+name: Test & Deploy
 
+# main        → https://<user>.github.io/<repo>/
+# jeder Branch → https://<user>.github.io/<repo>/preview/<branch>/
 on:
-  push:
-    branches: [main]
+  push:            # alle Branches
+  pull_request:
+  delete:          # gelöschter Branch → Vorschau verschwindet
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
-  deploy:
+  test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    concurrency:
+      group: test-${{ github.ref }}
+      cancel-in-progress: true
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Test-Werkzeuge installieren
+        run: |
+          pip install pytest==8.* playwright==1.*
+          python -m playwright install --with-deps chromium
+
+      - name: Syntax-Check
+        run: for f in *.js; do node --check "$f"; done
+
+      - name: Logik-Tests + Coverage (core.js)
+        run: >
+          node --test --experimental-test-coverage
+          --test-coverage-include=core.js
+          --test-coverage-lines=95 --test-coverage-branches=85 --test-coverage-functions=95
+          tests/unit/*.test.mjs
+
+      - name: Datenbank-Sicherheitstests (RLS, Injection, Constraints)
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/postgres
+        run: tests/sql/run.sh
+
+      - name: Browser-, Security- & Build-Tests + Coverage
+        env:
+          COVERAGE_MIN: "90"
+        run: python -m pytest tests/tools tests/e2e -q -s
+
+      - name: Coverage-Bericht speichern
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage
+          path: coverage/
+          if-no-files-found: ignore
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
+    concurrency:
+      group: pages-deploy
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      checks: read        # prüfen, ob die Tests eines Branches grün sind
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # alle Branches
 
-      - name: Seite zusammenstellen
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: main + alle grünen Branches bauen
         env:
+          GH_TOKEN: ${{ github.token }}
           KASSE_PASSWORD: ${{ secrets.KASSE_PASSWORD }}
-        run: |
-          mkdir _site
-          cp index.html style.css app.js items.js sw.js icon.svg manifest.webmanifest _site/
-          touch _site/.nojekyll
-
-          # Cache-Version = Commit, damit Geräte Updates sofort bekommen
-          sed -i "s/__BUILD__/${GITHUB_SHA::8}/g" _site/sw.js _site/index.html
-
-          # Optional: Passwort aus GitHub-Secret statt aus items.js
-          if [ -n "$KASSE_PASSWORD" ]; then
-            HASH=$(printf '%s' "$KASSE_PASSWORD" | sha256sum | cut -d' ' -f1)
-            sed -i -E "s/(passwordHash: \")[0-9a-f]{64}/\1${HASH}/" _site/items.js
-            echo "Passwort aus Secret KASSE_PASSWORD gesetzt."
-          fi
-
-          # Syntax-Check, damit eine kaputte items.js nicht live geht
-          node --check _site/items.js
-          node --check _site/app.js
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          KASSE_LOGIN_DOMAIN: ${{ secrets.KASSE_LOGIN_DOMAIN }}
+          KASSE_PASSWORD_PREVIEW: ${{ secrets.KASSE_PASSWORD_PREVIEW }}
+          SUPABASE_URL_PREVIEW: ${{ secrets.SUPABASE_URL_PREVIEW }}
+          SUPABASE_ANON_KEY_PREVIEW: ${{ secrets.SUPABASE_ANON_KEY_PREVIEW }}
+        run: python tools/build_site.py _site
 
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
@@ -51,3 +114,71 @@ jobs:
           path: _site
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # Angriffs-Scan gegen das LIVE-Deployment (wie ein Angreifer von außen)
+  #   main   → nur passive Prüfungen (echte Daten werden nie angefasst)
+  #   Branch → zusätzlich aktive Angriffe gegen das Test-Projekt
+  security-scan:
+    needs: deploy
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Werkzeuge installieren
+        run: |
+          pip install pytest==8.* playwright==1.*
+          python -m playwright install --with-deps chromium
+
+      - name: Ziel bestimmen
+        id: target
+        env:
+          BRANCH: ${{ github.ref_name }}     # als Variable, nie direkt ins Skript
+          PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+        run: python tools/scan_target.py >> "$GITHUB_OUTPUT"
+
+      - name: Angriffs-Scan
+        if: steps.target.outputs.skip != '1'
+        env:
+          LIVE_URL: ${{ steps.target.outputs.url }}
+          LIVE_ACTIVE: ${{ steps.target.outputs.active }}
+          LIVE_EXPECT_BUILD: ${{ github.sha }}
+          PROD_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          LIVE_KASSE_USER: ${{ secrets.TEST_KASSE_USER }}
+          LIVE_KASSE_PASSWORD: ${{ secrets.TEST_KASSE_PASSWORD }}
+          LIVE_ADMIN_USER: ${{ secrets.TEST_ADMIN_USER }}
+          LIVE_ADMIN_PASSWORD: ${{ secrets.TEST_ADMIN_PASSWORD }}
+          LIVE_FORBIDDEN_STRINGS: |
+            ${{ secrets.KASSE_PASSWORD }}
+            ${{ secrets.KASSE_PASSWORD_PREVIEW }}
+            ${{ secrets.TEST_KASSE_PASSWORD }}
+            ${{ secrets.TEST_ADMIN_PASSWORD }}
+        run: python -m pytest tests/live -v -rs --junitxml=security-scan.xml
+
+      - name: OWASP ZAP Baseline (nur Bericht)
+        if: steps.target.outputs.skip != '1'
+        continue-on-error: true
+        env:
+          LIVE_URL: ${{ steps.target.outputs.url }}
+        run: |
+          mkdir -p zap && chmod 777 zap
+          docker run --rm -v "$PWD/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t "$LIVE_URL" -r zap-report.html -I
+
+      - name: Berichte speichern
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-scan
+          path: |
+            security-scan.xml
+            zap/zap-report.html
+          if-no-files-found: ignore
+

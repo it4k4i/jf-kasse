@@ -1,0 +1,348 @@
+"""
+Gemeinsame Test-Hilfen: lokaler Webserver für die Seite und ein
+nachgebautes Supabase (Auth + REST), das jede Anfrage prüft.
+"""
+import functools
+import os
+import http.server
+import json
+import pathlib
+import re
+import sys
+import threading
+from urllib.parse import urlparse, parse_qs
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[2]
+SB = "https://kasse-test.supabase.co"
+ANON_KEY = "sb_publishable_testkey_1234567890abcdef"
+PIN = "112112"
+UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
+
+DEFAULT_ROWS = [
+    {"id": "gluehwein-rot", "category": "Heißes & Warmes", "name": "Roter Glühwein", "note": None, "price_cents": 300, "pfand": 1, "sort": 1},
+    {"id": "kinderpunsch", "category": "Heißes & Warmes", "name": "Kinderpunsch", "note": None, "price_cents": 200, "pfand": 1, "sort": 2},
+    {"id": "brettchen", "category": "Liköre", "name": "Brettchen (11er)", "note": None, "price_cents": 2000, "pfand": 11, "sort": 3},
+]
+
+
+class _Quiet(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *a):
+        pass
+
+
+def _serve(directory):
+    handler = functools.partial(_Quiet, directory=str(directory))
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return srv, f"http://127.0.0.1:{srv.server_address[1]}"
+
+
+@pytest.fixture(scope="session")
+def base_url():
+    srv, url = _serve(ROOT)
+    yield url
+    srv.shutdown()
+
+
+@pytest.fixture(scope="session")
+def built_url(tmp_path_factory):
+    """Die echte Deploy-Ausgabe (eine Datei), gebaut mit Test-Secrets."""
+    import build
+    out = tmp_path_factory.mktemp("site")
+    build.build(str(out), {"KASSE_PASSWORD": PIN, "SUPABASE_URL": SB, "SUPABASE_ANON_KEY": ANON_KEY}, "test1234")
+    srv, url = _serve(out)
+    yield url
+    srv.shutdown()
+
+
+class FakeSupabase:
+    """Verhält sich wie die relevanten Supabase-Endpunkte und protokolliert alles."""
+
+    def __init__(self):
+        self.rows = [dict(r) for r in DEFAULT_ROWS]
+        self.pfand_cents = 100
+        self.sales = {}            # id → Verkauf (wie DB mit Primärschlüssel)
+        self.requests = []         # (method, path, headers, body)
+        self.offline = False
+        self.fail_sales_status = None   # z. B. 500
+        self.store_then_fail = False    # speichert, Antwort geht "verloren"
+        self.unauthorized_once = False
+        self.valid_tokens = set()
+        self.report_tokens = set()
+        self.password = "richtig"
+        self.report_password = "admin-pw"
+        self.report_calls = []
+        self.login_emails = []
+        self.report_data = {
+            "summary": {"sales": 3, "total_cents": 4250, "pfand_in_cents": 1500, "pfand_back_cents": 200,
+                        "pfand_out": 15, "pfand_back": 2},
+            "goods": {"qty": 6, "cents": 2950},
+            "items": [{"item_id": "brettchen", "name": "Brettchen (11er)", "qty": 1, "cents": 2000},
+                      {"item_id": "gluehwein-rot", "name": "Roter Glühwein", "qty": 5, "cents": 950}],
+            "hours": [{"hour": 17, "sales": 1, "qty": 2, "cents": 500}, {"hour": 19, "sales": 2, "qty": 4, "cents": 2450}],
+            "days": [{"day": "2026-12-12", "sales": 3, "qty": 6, "total_cents": 4250}],
+            "devices": [{"device": "Tablet 1", "sales": 3, "total_cents": 4250}],
+            "timeline": [
+                {"t": "2026-12-12T17:00:00", "item_id": "gluehwein-rot", "qty": 2, "cents": 380},
+                {"t": "2026-12-12T18:00:00", "item_id": "gluehwein-rot", "qty": 3, "cents": 570},
+                {"t": "2026-12-12T19:00:00", "item_id": "brettchen", "qty": 1, "cents": 2000},
+            ],
+        }
+
+    # --- Hilfen ---
+    def _json(self, route, status, data):
+        route.fulfill(status=status, content_type="application/json",
+                      headers=self._cors(), body=json.dumps(data))
+
+    @staticmethod
+    def _cors():
+        return {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Headers": "*",
+            "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        }
+
+    def _issue(self, n):
+        tok, ref = f"access-{n}", f"refresh-{n}"
+        self.valid_tokens.add(tok)
+        return {"access_token": tok, "refresh_token": ref, "expires_in": 3600, "user": {"email": "kasse@test.de"}}
+
+    # --- Router ---
+    def handle(self, route):
+        req = route.request
+        url = urlparse(req.url)
+        if req.method == "OPTIONS":
+            return route.fulfill(status=204, headers=self._cors())
+        if self.offline:
+            return route.abort("internetdisconnected")
+        body = req.post_data
+        self.requests.append((req.method, url.path + ("?" + url.query if url.query else ""), dict(req.headers), body))
+
+        # Jede Anfrage muss den öffentlichen Key tragen
+        assert req.headers.get("apikey") == ANON_KEY, "apikey-Header fehlt"
+        q = parse_qs(url.query)
+
+        if url.path == "/auth/v1/token":
+            data = json.loads(body)
+            if q.get("grant_type") == ["password"]:
+                self.login_emails.append(data.get("email"))
+                if data.get("email") == "admin@test.de" and data.get("password") == self.report_password:
+                    tok = self._issue(len(self.valid_tokens) + 1)
+                    self.report_tokens.add(tok["access_token"])
+                    return self._json(route, 200, tok)
+                if data.get("password") == self.password:
+                    return self._json(route, 200, self._issue(len(self.valid_tokens) + 1))
+                return self._json(route, 400, {"error": "invalid_grant"})
+            if q.get("grant_type") == ["refresh_token"]:
+                return self._json(route, 200, self._issue(len(self.valid_tokens) + 1))
+        if url.path == "/auth/v1/logout":
+            return route.fulfill(status=204, headers=self._cors())
+
+        if url.path == "/rest/v1/menu_items" and req.method == "GET":
+            return self._json(route, 200, self.rows)
+        if url.path == "/rest/v1/settings" and req.method == "GET":
+            return self._json(route, 200, [{"key": "pfand_cents", "value": self.pfand_cents}])
+
+        if url.path == "/rest/v1/rpc/kasse_report" and req.method == "POST":
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ")
+            if tok not in self.valid_tokens:
+                return self._json(route, 401, {"message": "JWT expired"})
+            if tok not in self.report_tokens:
+                return self._json(route, 403, {"code": "42501", "message": "not allowed"})
+            params = json.loads(body)
+            # Nur genau die gebundenen Parameter, im erwarteten Format
+            assert set(params) == {"p_from", "p_to", "p_time_from", "p_time_to", "p_bucket_minutes"}, params
+            assert params["p_bucket_minutes"] in (15, 30, 60, 1440)
+            assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", params["p_from"]) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", params["p_to"])
+            assert re.fullmatch(r"\d{2}:\d{2}", params["p_time_from"]) and re.fullmatch(r"\d{2}:\d{2}", params["p_time_to"])
+            self.report_calls.append(params)
+            return self._json(route, 200, self.report_data)
+
+        if url.path == "/rest/v1/sales" and req.method == "POST":
+            auth = req.headers.get("authorization", "")
+            tok = auth.removeprefix("Bearer ")
+            if self.unauthorized_once:
+                self.unauthorized_once = False
+                self.valid_tokens.discard(tok)
+                return self._json(route, 401, {"message": "JWT expired"})
+            if tok not in self.valid_tokens:
+                return self._json(route, 401, {"message": "invalid token"})
+            assert q.get("on_conflict") == ["id"]
+            assert "resolution=ignore-duplicates" in req.headers.get("prefer", "")
+            batch = json.loads(body)
+            assert isinstance(batch, list)
+            for s in batch:
+                assert set(s) == {"id", "sold_at", "device", "items", "pfand_count", "returns_count", "pfand_cents", "total_cents"}
+                assert UUID_RE.match(s["id"])
+            if self.fail_sales_status and not self.store_then_fail:
+                return self._json(route, self.fail_sales_status, {"message": "kaputt"})
+            for s in batch:
+                self.sales.setdefault(s["id"], s)    # ON CONFLICT DO NOTHING
+            if self.store_then_fail:
+                self.store_then_fail = False
+                return self._json(route, 502, {"message": "gateway"})
+            return route.fulfill(status=201, headers=self._cors())
+
+        raise AssertionError(f"Unerwartete Anfrage: {req.method} {req.url}")
+
+
+@pytest.fixture
+def sb():
+    return FakeSupabase()
+
+
+sys.path.insert(0, str(ROOT / "tools"))
+import inject_config  # noqa: E402  – dasselbe Skript wie beim echten Deploy
+
+
+def _env(with_supabase: bool, domain: str = "") -> dict:
+    env = {"KASSE_PASSWORD": PIN, "KASSE_LOGIN_DOMAIN": domain}
+    if with_supabase:
+        env.update(SUPABASE_URL=SB, SUPABASE_ANON_KEY=ANON_KEY)
+    return env
+
+
+def _items_js(with_supabase: bool, domain: str = "") -> str:
+    src = (ROOT / "items.js").read_text(encoding="utf-8")
+    return inject_config.inject_items_js(src, _env(with_supabase, domain))
+
+
+def _index_html(with_supabase: bool, path: str = "index.html") -> str:
+    src = (ROOT / path).read_text(encoding="utf-8")
+    return inject_config.inject_index_html(src, _env(with_supabase))
+
+
+def open_kasse(page, base_url, sb=None, unlock=True, before=None, path="index.html", domain=""):
+    """Öffnet die Kasse. Mit sb → Supabase aktiv (gemockt)."""
+    errors = []
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    items_js, index_html = _items_js(sb is not None, domain), _index_html(sb is not None, path)
+    page.route("**/items.js*", lambda r: r.fulfill(content_type="text/javascript", body=items_js))
+    page.route(f"**/{path}", lambda r: r.fulfill(content_type="text/html", body=index_html))
+    if sb is not None:
+        page.route(f"{SB}/**", sb.handle)
+    # Jeder andere fremde Host ist ein Fehler
+    foreign = []
+    page.route(re.compile(r"^https?://(?!127\.0\.0\.1|kasse-test\.supabase\.co).*"),
+               lambda r: (foreign.append(r.request.url), r.abort()))
+    if before:
+        page.add_init_script(before)
+    page.goto(f"{base_url}/{path}")
+    if unlock:
+        enter_pin(page, PIN)
+        page.wait_for_selector("#app:not([hidden])")
+    page.errors = errors
+    page.foreign = foreign
+    return page
+
+
+def enter_pin(page, pin):
+    for k in pin:
+        page.click(f'[data-k="{k}"]')
+    page.click('[data-k="ok"]')
+
+
+def login(page, password="richtig", user="kasse@test.de"):
+    page.click("#syncBtn")
+    page.fill("#loginEmail", user)
+    page.fill("#loginPassword", password)
+    page.click("#loginBtn")
+
+
+def tap(page, item_id, times=1):
+    for _ in range(times):
+        page.click(f'[data-id="{item_id}"]')
+
+
+@pytest.fixture(scope="session")
+def browser():
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as p:
+        b = p.chromium.launch()
+        yield b
+        b.close()
+
+
+# ------------------------------------------------------------------ Browser-Coverage
+# Misst per Chrome DevTools Protocol, welche Zeilen von app.js / sync.js / core.js
+# während der Browser-Tests ausgeführt wurden.
+
+COVERED_FILES = ["app.js", "sync.js", "core.js", "theme.js", "report.js"]
+_coverage = {}   # Datei → bytearray (1 = ausgeführt)
+
+
+def start_coverage(context, page):
+    cdp = context.new_cdp_session(page)
+    cdp.send("Profiler.enable")
+    cdp.send("Profiler.startPreciseCoverage", {"callCount": True, "detailed": True})
+    return cdp
+
+
+def collect_coverage(cdp):
+    try:
+        result = cdp.send("Profiler.takePreciseCoverage")["result"]
+    except Exception:
+        return
+    for script in result:
+        name = urlparse(script["url"]).path.rsplit("/", 1)[-1]
+        if name not in COVERED_FILES:
+            continue
+        src = (ROOT / name).read_text(encoding="utf-8")
+        hit = _coverage.setdefault(name, bytearray(len(src)))
+        state = [None] * len(src)
+        ranges = [r for fn in script["functions"] for r in fn["ranges"]]
+        ranges.sort(key=lambda r: (r["startOffset"], -r["endOffset"]))
+        for r in ranges:
+            for i in range(r["startOffset"], min(r["endOffset"], len(src))):
+                state[i] = r["count"] > 0
+        for i, v in enumerate(state):
+            if v:
+                hit[i] = 1
+
+
+def _line_report():
+    rows = []
+    for name in COVERED_FILES:
+        src = (ROOT / name).read_text(encoding="utf-8")
+        hit = _coverage.get(name, bytearray(len(src)))
+        total = covered = 0
+        missing = []
+        pos = 0
+        for no, line in enumerate(src.split("\n"), 1):
+            start, pos = pos, pos + len(line) + 1
+            code = line.strip()
+            if not code or code.startswith(("//", "/*", "*", "*/")) or code in ("}", "});", "})();", "};", "]);", ")"):
+                continue
+            idx = [start + i for i, ch in enumerate(line) if not ch.isspace()]
+            total += 1
+            if any(hit[i] for i in idx if i < len(hit)):
+                covered += 1
+            else:
+                missing.append(no)
+        rows.append((name, covered, total, missing))
+    return rows
+
+
+def pytest_sessionfinish(session, exitstatus):
+    if not _coverage:
+        return
+    rows = _line_report()
+    lines = ["", "Browser-Coverage (Zeilen):"]
+    tot_c = tot_t = 0
+    for name, c, t, missing in rows:
+        tot_c, tot_t = tot_c + c, tot_t + t
+        miss = ",".join(map(str, missing[:25])) + (" …" if len(missing) > 25 else "")
+        lines.append(f"  {name:10s} {100 * c / max(t, 1):6.1f} %  ({c}/{t})  fehlt: {miss}")
+    pct = 100 * tot_c / max(tot_t, 1)
+    lines.append(f"  {'gesamt':10s} {pct:6.1f} %")
+    report = "\n".join(lines)
+    print(report)
+    out = ROOT / "coverage"
+    out.mkdir(exist_ok=True)
+    (out / "browser-coverage.txt").write_text(report + "\n", encoding="utf-8")
+    minimum = float(os.environ.get("COVERAGE_MIN", "0"))
+    if pct < minimum:
+        print(f"Coverage {pct:.1f} % liegt unter dem Minimum {minimum} %")
+        session.exitstatus = 1

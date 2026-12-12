@@ -1,66 +1,36 @@
 # Kasse – Jugendfeuerwehr Weihnachtsmarkt
 
-Touch-Kasse als statische Onepage für GitHub Pages. Keine Datenbank, kein Server, kein Build-Tool.
+Touch-Kasse für Tablet und Handy auf **GitHub Pages**, optional mit **Supabase** für Preisliste, Verkaufsprotokoll und Auswertung. Funktioniert auch ohne Internet.
 
-## Funktionen
+- Artikel antippen, Pfand automatisch, Pfand-Rückgabe, Rückgeld
+- Notfall-Preise direkt am Gerät, Dark Mode, als App installierbar
+- Verkäufe werden lokal gepuffert und automatisch nachgesendet
+- Zwei Rollen: **`kasse`** rechnet ab, **`admin`** sieht zusätzlich die Auswertung
+- Jeder Branch ist vor dem Merge online testbar
 
-- Artikel per Antippen buchen, Menge im Warenkorb mit − / + ändern
-- Pfand wird automatisch pro Becher/Glas berechnet
-- **Pfand-Rückgabe** als eigene Kachel, wird verrechnet; ist die Summe negativ, zeigt die Kasse den Betrag zum **Auszahlen**
-- Gegebenes Geld per Schnelltasten (+5, +10, +20, +50 €, Passend), Rückgeld wird berechnet
-- **Preise im Notfall ändern**: „Preise ändern“ → Kachel antippen. Gilt nur auf diesem Gerät (im Browser gespeichert), geänderte Kacheln sind orange umrandet
-- Passwortsperre mit PIN-Pad (Standard: `112112`)
-- Bildschirm bleibt an, funktioniert nach dem ersten Laden auch offline
-- Als App auf den Homescreen legbar
+## Schnellstart
 
-## Dateien
+1. **Supabase** (optional): Projekt anlegen, `supabase/schema.sql` und `supabase/seed.sql` ausführen, Benutzer `kasse` und `admin` anlegen → [Einrichtung](doc/einrichtung.md#1-supabase-optional-für-preisliste-verkaufsprotokoll-und-auswertung)
+2. **GitHub Secrets** setzen: `KASSE_PASSWORD` (Pflicht), `SUPABASE_URL`, `SUPABASE_ANON_KEY`, optional `KASSE_LOGIN_DOMAIN` → [Secrets](doc/einrichtung.md#2-github)
+3. **Settings → Pages → Source: „GitHub Actions“** und pushen.
+4. Auf jedem Gerät: Seite öffnen, Passwort eingeben, oben auf den Punkt tippen, als `kasse` anmelden.
 
-| Datei | Zweck |
+Bei jedem Push gilt: alle Tests → Build → Veröffentlichen → [Angriffs-Scan gegen die Live-Seite](doc/sicherheit.md#live-angriffs-scan-nach-jedem-deploy). Bei einem roten Test geht nichts online.
+
+| Adresse | |
 |---|---|
-| `items.js` | **Getränkekarte & Einstellungen** – hier wird alles angepasst |
-| `index.html`, `style.css`, `app.js` | Oberfläche und Logik |
-| `sw.js`, `manifest.webmanifest`, `icon.svg` | Offline-Modus & Homescreen-App |
-| `.github/workflows/deploy.yml` | Automatisches Deployment bei jedem Push auf `main` |
+| `https://<user>.github.io/<repo>/` | Kasse |
+| `…/auswertung/` | Auswertung (nur `admin`) |
+| `…/preview/<branch>/` | Branch-Vorschau |
 
-## Neuen Artikel hinzufügen
+## Dokumentation
 
-In `items.js` eine Zeile in der passenden Kategorie ergänzen:
-
-```js
-{ id: "gluehwein-weiss", name: "Weißer Glühwein", price: 2.5, pfand: 1 },
-```
-
-- `id` eindeutig, nur Kleinbuchstaben/Zahlen/Bindestrich
-- `price` in Euro mit **Punkt** (`2.5`, nicht `2,5`)
-- `pfand` = Anzahl Becher/Gläser mit Pfand (0 = kein Pfand)
-- `note` optional für eine Zusatzzeile
-
-Committen und pushen – die Seite ist nach ca. 1 Minute aktualisiert.
-
-## Einrichtung (einmalig)
-
-1. Neues Repository auf GitHub anlegen und alle Dateien hochladen (Branch `main`).
-2. **Settings → Pages → Build and deployment → Source: „GitHub Actions“** wählen.
-3. Pushen (oder unter *Actions* den Workflow manuell starten).
-4. Die URL steht danach unter *Settings → Pages*, z. B. `https://<user>.github.io/<repo>/`.
-
-## Passwort ändern
-
-Variante A – im Repo: Hash erzeugen und in `items.js` bei `passwordHash` eintragen:
-
-```sh
-echo -n "NEUESPASSWORT" | sha256sum
-```
-
-Variante B – ohne Passwort im Repo: unter *Settings → Secrets and variables → Actions* ein Secret
-`KASSE_PASSWORD` anlegen. Der Deploy-Workflow setzt den Hash dann automatisch.
-
-> Die Sperre läuft im Browser (statische Seite). Sie hält Unbefugte vom Bedienen ab,
-> ist aber kein echter Zugriffsschutz – der Quellcode der Seite ist öffentlich abrufbar.
-
-## Lokal testen
-
-```sh
-python3 -m http.server 8000
-# → http://localhost:8000
-```
+| | |
+|---|---|
+| [Einrichtung](doc/einrichtung.md) | Supabase, Benutzer, Secrets, Geräte |
+| [Bedienung](doc/bedienung.md) | Kasse, Sync-Anzeige, ohne Internet |
+| [Preise anpassen](doc/preise.md) | zentral, im Notfall, ohne Supabase |
+| [Auswertung](doc/auswertung.md) | Filter nach Tag und Uhrzeit, CSV |
+| [Branch-Vorschauen](doc/vorschauen.md) | Testen vor dem Merge |
+| [Sicherheit](doc/sicherheit.md) | Schutz und Grenzen |
+| [Entwicklung & Tests](doc/entwicklung.md) | Struktur, Build, Tests, Coverage |
