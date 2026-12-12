@@ -18,6 +18,7 @@
 
 html, body {
   margin: 0;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
   font: 16px/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -91,7 +92,8 @@ button {
   background: var(--brown);
   color: #fff;
 }
-.brand h1 { margin: 0; font-size: 1.1rem; }
+.brand { min-width: 0; }
+.brand h1 { margin: 0; font-size: 1.1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand span { font-size: .8rem; opacity: .75; }
 .top-actions { display: flex; gap: .5rem; flex-shrink: 0; }
 
@@ -136,12 +138,12 @@ button {
   transition: transform .06s;
 }
 .tile:active { transform: scale(.96); }
-.tile .name { font-weight: 700; font-size: 1.05rem; }
+.tile .name { font-weight: 700; font-size: 1.05rem; hyphens: auto; -webkit-hyphens: auto; overflow-wrap: break-word; }
 .tile .note { font-size: .75rem; color: var(--muted); margin-top: .15rem; }
 .tile .price { font-weight: 700; color: var(--red); margin-top: .5rem; font-size: 1.05rem; }
 .tile .pfand-hint { font-size: .72rem; color: var(--muted); font-weight: 500; }
 .tile .badge {
-  position: absolute; top: -8px; right: -8px;
+  position: absolute; bottom: 10px; right: 10px;
   min-width: 28px; height: 28px; padding: 0 6px;
   display: grid; place-items: center;
   border-radius: 14px;
@@ -165,7 +167,7 @@ button {
 }
 .lines { list-style: none; margin: 0; padding: 0; max-height: 38vh; overflow-y: auto; }
 .lines li {
-  display: grid; grid-template-columns: 1fr auto auto;
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
   align-items: center; gap: .6rem;
   padding: .45rem 0;
   border-bottom: 1px solid var(--line);
@@ -234,8 +236,13 @@ dialog h3 { margin: 0 0 .2rem; }
   .layout { grid-template-columns: 1fr; padding: .75rem; padding-bottom: calc(80px + var(--safe-b)); }
   .cart { position: static; }
   .lines { max-height: none; }
-  .grid { grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: .55rem; }
-  .tile { min-height: 92px; }
+  .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .55rem; }
+  .topbar { padding: .5rem .75rem; gap: .5rem; }
+  .lines li { gap: .4rem; }
+  .lines .l-sum { min-width: 4.6em; }
+  .stepper button { width: 38px; height: 38px; }
+  .tile { min-height: 92px; padding: .7rem; }
+  .tile .name { font-size: 1rem; }
   .brand span { display: none; }
   .brand h1 { font-size: .95rem; }
   .top-actions .btn { padding: .4rem .7rem; font-size: .85rem; }
