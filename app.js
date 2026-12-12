@@ -420,31 +420,43 @@
   $("#lockBtn").addEventListener("click", lock);
 
   /* ---------------- Dark Mode ---------------- */
+  // Bewusst defensiv: Ein Fehler hier darf niemals die Kasse blockieren.
 
   const THEME_KEY = "jfw-kasse:theme";
   const root = document.documentElement;
+  const themeBtn = $("#themeToggle");
   const metaTheme = document.querySelector('meta[name="theme-color"]');
+  const darkQuery = window.matchMedia ? window.matchMedia("(prefers-color-scheme: dark)") : null;
+
+  function savedTheme() {
+    try {
+      const t = localStorage.getItem(THEME_KEY);
+      return t === "light" || t === "dark" ? t : null;
+    } catch { return null; }
+  }
 
   function applyTheme(theme) {
     root.dataset.theme = theme;
     if (metaTheme) metaTheme.content = theme === "dark" ? "#2a1b18" : "#3a2420";
-    $("#themeToggle").textContent = theme === "dark" ? "☀" : "☾";
+    if (themeBtn) themeBtn.textContent = theme === "dark" ? "☀" : "☾";
   }
 
-  $("#themeToggle").addEventListener("click", () => {
-    const next = root.dataset.theme === "dark" ? "light" : "dark";
-    try { localStorage.setItem(THEME_KEY, next); } catch { /* ignorieren */ }
-    applyTheme(next);
-  });
+  if (themeBtn) {
+    themeBtn.addEventListener("click", () => {
+      const next = root.dataset.theme === "dark" ? "light" : "dark";
+      try { localStorage.setItem(THEME_KEY, next); } catch { /* ignorieren */ }
+      applyTheme(next);
+    });
+  }
 
   // Systemwechsel übernehmen, solange nicht manuell gewählt wurde
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
-    let saved = null;
-    try { saved = localStorage.getItem(THEME_KEY); } catch { /* ignorieren */ }
-    if (!saved) applyTheme(e.matches ? "dark" : "light");
-  });
+  if (darkQuery) {
+    const onSystemChange = (e) => { if (!savedTheme()) applyTheme(e.matches ? "dark" : "light"); };
+    if (darkQuery.addEventListener) darkQuery.addEventListener("change", onSystemChange);
+    else if (darkQuery.addListener) darkQuery.addListener(onSystemChange); // ältere iPhones
+  }
 
-  applyTheme(root.dataset.theme === "dark" ? "dark" : "light");
+  applyTheme(savedTheme() || (darkQuery && darkQuery.matches ? "dark" : "light"));
 
   /* ---------------- Bildschirm wach halten ---------------- */
 
