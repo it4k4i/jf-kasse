@@ -8,7 +8,8 @@ Baut die komplette GitHub-Pages-Seite aus ALLEN Branches:
 
 Sicherheitsregeln:
   * Ein Branch wird nur veröffentlicht, wenn seine Tests grün sind.
-  * Ist main nicht grün, bricht der Deploy ab (die alte Seite bleibt online).
+  * Ist der neueste main-Commit nicht grün, wird der letzte GRÜNE main-Commit
+    veröffentlicht. Gibt es noch keinen, steht dort eine Hinweisseite.
   * Vorschauen bekommen NIE die echten Supabase-Zugangsdaten. Ohne eigene
     Test-Secrets laufen sie ganz ohne Datenbank.
   * Jeder Branch wird mit seinem EIGENEN Code gebaut (git worktree) und bekommt
@@ -62,6 +63,38 @@ def tests_green(sha: str) -> bool:
     with urllib.request.urlopen(req, timeout=20) as r:
         runs = json.load(r).get("check_runs", [])
     return any(run.get("conclusion") == "success" for run in runs)
+
+
+MAIN_LOOKBACK = 30
+
+
+def last_green(branch_ref: str) -> str | None:
+    """Neuester Commit des Branches mit grünen Tests (höchstens MAIN_LOOKBACK zurück)."""
+    for sha in git("rev-list", f"--max-count={MAIN_LOOKBACK}", branch_ref).split():
+        if tests_green(sha):
+            return sha
+    return None
+
+
+def write_placeholder(out: Path) -> None:
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "index.html").write_text("""<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Kasse – noch nicht freigegeben</title>
+</head>
+<body>
+  <h1>Kasse noch nicht freigegeben</h1>
+  <p>Auf dem Branch main gibt es noch keinen Stand mit bestandenen Tests.</p>
+  <p><a href="./preview/">Zu den Branch-Vorschauen</a></p>
+</body>
+</html>
+""", encoding="utf-8")
+    (out / ".nojekyll").write_text("")
 
 
 def env_for(kind: str) -> dict:
@@ -129,12 +162,17 @@ def main(out_dir: str) -> int:
     if MAIN not in branches:
         raise ConfigError(f"Branch {MAIN} nicht gefunden")
 
-    # 1. Hauptseite – muss grün sein
-    main_sha = branches.pop(MAIN)
-    if not tests_green(main_sha):
-        raise ConfigError(f"Tests auf {MAIN} ({main_sha[:8]}) sind nicht grün – Deploy abgebrochen")
-    build_ref(main_sha, out, env_for("main"))
-    print(f"✔ {MAIN} → /")
+    # 1. Hauptseite – nur ein grüner Stand
+    head = branches.pop(MAIN)
+    main_sha = head if tests_green(head) else last_green(f"origin/{MAIN}")
+    if main_sha is None:
+        print(f"::warning::Auf {MAIN} gibt es noch keinen grünen Stand – Hinweisseite statt Kasse")
+        write_placeholder(out)
+    else:
+        if main_sha != head:
+            print(f"::warning::{MAIN} ({head[:8]}) ist nicht grün – veröffentliche letzten grünen Stand {main_sha[:8]}")
+        build_ref(main_sha, out, env_for("main"))
+        print(f"✔ {MAIN} ({main_sha[:8]}) → /")
 
     # 2. Vorschauen
     preview_env = env_for("preview")

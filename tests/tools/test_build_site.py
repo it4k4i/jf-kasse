@@ -128,10 +128,26 @@ def test_rote_branches_werden_nicht_veroeffentlicht(repo, monkeypatch):
     assert not (repo / "_site/preview/feature-neue-preise").exists()
 
 
-def test_rotes_main_bricht_deploy_ab(repo, monkeypatch):
-    monkeypatch.setattr(build_site, "tests_green", lambda sha: False)
-    with pytest.raises(inject_config.ConfigError, match="nicht grün"):
-        build_site.main("_site")
+def test_ohne_gruenen_main_hinweisseite_und_trotzdem_vorschauen(repo, monkeypatch):
+    feature_sha = sh(repo, "git", "rev-parse", "origin/feature/Neue-Preise").strip()
+    monkeypatch.setattr(build_site, "tests_green", lambda sha: sha == feature_sha)
+    build_site.main("_site")
+    assert "noch nicht freigegeben" in read(repo / "_site/index.html")
+    assert "Kinderpunsch NEU" in read(repo / "_site/preview/feature-neue-preise/index.html")
+
+
+def test_roter_main_nimmt_letzten_gruenen_stand(repo, monkeypatch):
+    green = sh(repo, "git", "rev-parse", "main").strip()
+    (repo / "items.js").write_text((repo / "items.js").read_text().replace('name: "Apfelglühwein"', 'name: "KAPUTT"'))
+    sh(repo, "git", "commit", "-qam", "roter commit")
+    sh(repo, "git", "push", "-q", "origin", "main")
+    sh(repo, "git", "fetch", "-q", "origin")
+    red = sh(repo, "git", "rev-parse", "main").strip()
+    monkeypatch.setattr(build_site, "tests_green", lambda sha: sha != red)
+    build_site.main("_site")
+    html = read(repo / "_site/index.html")
+    assert "KAPUTT" not in html and "Apfelglühwein" in html
+    assert f'data-build="{green[:8]}"' in html
 
 
 def test_vorschau_build_bekommt_keine_echten_secrets(monkeypatch):

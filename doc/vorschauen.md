@@ -31,7 +31,7 @@ Jeder Branch wird nach bestandenen Tests automatisch veröffentlicht. Du kannst 
 - **Browser-Speicher und Offline-Cache:** getrennt pro Vorschau. Warteschlange, Anmeldung und Notfall-Preise vermischen sich nicht mit der echten Kasse.
 - **Banner:** gelb-schwarz „VORSCHAU“ oben auf jeder Seite.
 - **Passwort:** Auf Wunsch eigenes Passwort (`KASSE_PASSWORD_PREVIEW`).
-- **Nur grüne Branches:** Nur Branches mit grünen Tests werden veröffentlicht. Ist `main` rot, bleibt die alte Seite online.
+- **Nur grüne Branches:** Nur Branches mit grünen Tests werden veröffentlicht. Ist der neueste `main`-Stand rot, wird automatisch der letzte grüne `main`-Stand veröffentlicht. Gibt es noch gar keinen grünen Stand, steht auf der Hauptseite ein Hinweis, und die Vorschauen gehen trotzdem online.
 - **Ausnahme:** `dependabot/*`-Branches werden nicht veröffentlicht.
 
 > Alle Vorschauen sind öffentlich erreichbar wie die Hauptseite. Wer in das Repo pushen darf, kann über den Workflow auch die Secrets nutzen. Gib Schreibrechte also nur Leuten, denen du vertraust.
