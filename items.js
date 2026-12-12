@@ -60,7 +60,14 @@ window.MENU = [
       { id: "gluehwein-rot",   name: "Roter Glühwein", price: 2.5, pfand: 1 },
       { id: "gluehwein-apfel", name: "Apfelglühwein",  price: 2.5, pfand: 1 },
       { id: "kinderpunsch",    name: "Kinderpunsch",   price: 2.0, pfand: 1 },
-      { id: "schuss",          name: "+ Schuss",       price: 1.0, pfand: 0, note: "Amaretto, Rum" },
+    ],
+  },
+  {
+    category: "Mit Schuss",
+    items: [
+      { id: "gluehwein-rot-schuss",   name: "Roter Glühwein + Schuss", price: 3.5, pfand: 1, note: "Amaretto / Rum" },
+      { id: "gluehwein-apfel-schuss", name: "Apfelglühwein + Schuss",  price: 3.5, pfand: 1, note: "Amaretto / Rum" },
+      { id: "kinderpunsch-schuss",    name: "Kinderpunsch + Schuss",   price: 3.0, pfand: 1, note: "Amaretto / Rum" },
     ],
   },
   {

@@ -228,6 +228,30 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .lines li.pfand .l-name { color: var(--brown-2); }
 .lines li.ret .l-sum { color: var(--green); }
 
+/* Abhaken (Schalter "Abhaken" oben) */
+.lines button.l-name {
+  display: grid; grid-template-columns: 1.5rem minmax(0, 1fr); align-items: center; column-gap: .5rem;
+  width: 100%; min-height: 44px; padding: 0; margin: 0;
+  background: none; border: 0; color: inherit; font: inherit; font-weight: 600;
+  text-align: left; cursor: pointer;
+}
+.lines button.l-name::before {
+  content: ""; flex: none; width: 1.5rem; height: 1.5rem; box-sizing: border-box;
+  border: 2px solid var(--muted); border-radius: 6px;
+  display: grid; place-items: center; font-size: 1rem; line-height: 1; color: #fff;
+}
+.lines button.l-name .l-sub { grid-column: 2; }
+.lines li.partial button.l-name::before { border-color: var(--green); background: var(--ok-bg); }
+.lines li.done button.l-name::before { content: "✓"; border-color: var(--green); background: var(--green); }
+.lines li.done { opacity: .55; }
+.lines li.done button.l-name { text-decoration: line-through; }
+.lines li.done button.l-name .l-sub { text-decoration: none; }
+.lines li.check-hint {
+  display: block; padding: .4rem .6rem; margin-bottom: .2rem; border: 0; border-radius: 8px;
+  background: var(--warn-bg); color: var(--warn-fg); font-size: .85rem; font-weight: 600;
+}
+.lines li.check-hint.all { background: var(--ok-bg); color: var(--green); }
+
 .stepper { display: flex; align-items: center; gap: .2rem; }
 .stepper button {
   width: 40px; height: 40px;
