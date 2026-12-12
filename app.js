@@ -304,7 +304,8 @@
     const wrap = $("#cashButtons");
     const frag = document.createDocumentFragment();
     for (const eur of CONFIG.cashButtons) {
-      const b = el("button", null, `+${eur} €`);
+      const label = Number.isInteger(eur) ? `${eur} €` : money(toCents(eur));
+      const b = el("button", null, `+${label}`);
       b.type = "button";
       b.dataset.cash = String(toCents(eur));
       frag.append(b);

@@ -24,7 +24,7 @@ window.CONFIG = {
   pfand: 1.0,
 
   // Schnellwahl-Buttons für das gegebene Geld (Euro)
-  cashButtons: [5, 10, 20, 50],
+  cashButtons: [0.5, 1, 2, 5, 10, 20, 50],
 
   // SHA-256-Hash des Passworts (Standard: 112112).
   // Neuen Hash erzeugen:  echo -n "NEUESPASSWORT" | sha256sum
