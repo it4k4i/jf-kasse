@@ -216,11 +216,15 @@ def _env(with_supabase: bool, domain: str = "") -> dict:
     return env
 
 
+# Zwischengespeichert: inject_config hasht die PIN mit 200.000 PBKDF2-Runden (~0,2 s).
+# Das Ergebnis ist pro Variante gleich – neu berechnen bei jedem open_kasse kostet nur Zeit.
+@functools.lru_cache(maxsize=None)
 def _items_js(with_supabase: bool, domain: str = "") -> str:
     src = (ROOT / "items.js").read_text(encoding="utf-8")
     return inject_config.inject_items_js(src, _env(with_supabase, domain))
 
 
+@functools.lru_cache(maxsize=None)
 def _index_html(with_supabase: bool, path: str = "index.html") -> str:
     src = (ROOT / path).read_text(encoding="utf-8")
     return inject_config.inject_index_html(src, _env(with_supabase))
@@ -254,6 +258,15 @@ def enter_pin(page, pin):
     for k in pin:
         page.click(f'[data-k="{k}"]')
     page.click('[data-k="ok"]')
+
+
+def reject_pin(page, pin):
+    """Falsche PIN eingeben und warten, bis die Kasse sie abgelehnt hat (Wackeln).
+    Eine feste Wartezeit reicht nicht: PBKDF2 dauert unter Last (parallele Tests) länger,
+    und was während der Prüfung getippt wird, verwirft die Kasse danach."""
+    from playwright.sync_api import expect
+    enter_pin(page, pin)
+    expect(page.locator("#pinDots")).to_have_class(re.compile(r"\bshake\b"))
 
 
 def login(page, password="richtig", user="kasse@test.de"):
@@ -355,7 +368,21 @@ def _coverage_result():
     return _report_cache["r"]
 
 
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """pytest-xdist: Coverage eines Workers in die des Hauptprozesses übernehmen."""
+    for name, hits in getattr(node, "workeroutput", {}).get("browser_coverage", {}).items():
+        merged = _coverage.setdefault(name, bytearray(len(hits)))
+        for i, v in enumerate(hits):
+            if v:
+                merged[i] = 1
+
+
 def pytest_sessionfinish(session, exitstatus):
+    if hasattr(session.config, "workerinput"):
+        # Parallel-Lauf: Worker liefert nur seine Daten, den Bericht schreibt der Hauptprozess
+        session.config.workeroutput["browser_coverage"] = {k: bytes(v) for k, v in _coverage.items()}
+        return
     if not _coverage:
         return
     report, pct = _coverage_result()

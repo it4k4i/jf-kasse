@@ -25,7 +25,7 @@ jobs:
           POSTGRES_PASSWORD: postgres
         ports: ["5432:5432"]
         options: >-
-          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 10
     steps:
       - uses: actions/checkout@v5
 
@@ -38,9 +38,28 @@ jobs:
           python-version: "3.12"
 
       - name: Test-Werkzeuge installieren
+        id: tools
         run: |
-          pip install pytest==8.* playwright==1.*
-          python -m playwright install --with-deps chromium
+          pip install pytest==8.* pytest-xdist==3.* playwright==1.*
+          echo "playwright=$(pip show playwright | sed -n 's/^Version: //p')" >> "$GITHUB_OUTPUT"
+
+      # Chromium (~130 MB) nicht bei jedem Lauf neu laden; Systempakete braucht es trotzdem
+      - name: Chromium aus dem Cache
+        id: pw-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.tools.outputs.playwright }}
+
+      - name: Chromium installieren
+        env:
+          CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" = "true" ]; then
+            python -m playwright install-deps chromium
+          else
+            python -m playwright install --with-deps chromium
+          fi
 
       - name: Syntax-Check
         run: for f in *.js; do node --check "$f"; done
@@ -60,7 +79,8 @@ jobs:
       - name: Browser-, Security- & Build-Tests + Coverage
         env:
           COVERAGE_MIN: "90"
-        run: python -m pytest tests/tools tests/e2e -q
+        # -n auto: ein Worker pro CPU-Kern; die Browser-Coverage wird am Ende zusammengeführt
+        run: python -m pytest tests/tools tests/e2e -q -n auto
 
       - name: Coverage-Bericht speichern
         if: always()
@@ -133,9 +153,28 @@ jobs:
           python-version: "3.12"
 
       - name: Werkzeuge installieren
+        id: tools
         run: |
           pip install pytest==8.* playwright==1.*
-          python -m playwright install --with-deps chromium
+          echo "playwright=$(pip show playwright | sed -n 's/^Version: //p')" >> "$GITHUB_OUTPUT"
+
+      # Chromium (~130 MB) nicht bei jedem Lauf neu laden; Systempakete braucht es trotzdem
+      - name: Chromium aus dem Cache
+        id: pw-cache
+        uses: actions/cache@v5
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.tools.outputs.playwright }}
+
+      - name: Chromium installieren
+        env:
+          CACHE_HIT: ${{ steps.pw-cache.outputs.cache-hit }}
+        run: |
+          if [ "$CACHE_HIT" = "true" ]; then
+            python -m playwright install-deps chromium
+          else
+            python -m playwright install --with-deps chromium
+          fi
 
       - name: Ziel bestimmen
         id: target
