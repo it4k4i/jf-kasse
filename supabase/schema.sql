@@ -1,0 +1,358 @@
+-- =====================================================================
+--  Kasse – Supabase-Schema
+--  Einmal komplett im Supabase SQL-Editor ausführen.
+--  Kann gefahrlos erneut ausgeführt werden (idempotent).
+--
+--  Sicherheitsprinzip:
+--   * Preisliste:  jeder darf LESEN (Preise sind nicht geheim), niemand schreiben
+--   * Verkäufe:    nur freigeschaltete Kassen-Benutzer dürfen EINTRAGEN,
+--                  niemand (außer Dashboard/Admin) darf lesen, ändern, löschen
+--   * Jede Eingabe wird in der Datenbank selbst geprüft (CHECK + Trigger),
+--     unabhängig davon, was der Browser schickt.
+-- =====================================================================
+
+create schema if not exists kasse_private;
+revoke all on schema kasse_private from public, anon, authenticated;
+
+-- ---------------------------------------------------------------------
+-- Benutzer & Rollen (zusätzlich zu "Signups deaktiviert")
+--   kasse = darf nur abrechnen
+--   admin = darf abrechnen UND die Auswertung sehen
+-- ---------------------------------------------------------------------
+create table if not exists kasse_private.users (
+  email text primary key check (email = lower(email)),
+  role  text not null check (role in ('kasse', 'admin'))
+);
+revoke all on kasse_private.users from public, anon, authenticated;
+
+-- Übernahme aus einer älteren Version mit zwei getrennten Listen
+do $$
+begin
+  if to_regclass('kasse_private.allowed_users') is not null then
+    insert into kasse_private.users (email, role)
+      select email, 'kasse' from kasse_private.allowed_users on conflict do nothing;
+    drop table kasse_private.allowed_users;
+  end if;
+  if to_regclass('kasse_private.report_users') is not null then
+    insert into kasse_private.users (email, role)
+      select email, 'admin' from kasse_private.report_users
+      on conflict (email) do update set role = 'admin';
+    drop table kasse_private.report_users cascade;
+  end if;
+end
+$$;
+
+create or replace function kasse_private.current_role()
+returns text
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select u.role from kasse_private.users u
+  where u.email = lower(coalesce(auth.jwt() ->> 'email', ''))
+$$;
+
+-- Darf abrechnen: kasse und admin
+create or replace function kasse_private.is_allowed()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(kasse_private.current_role() in ('kasse', 'admin'), false)
+$$;
+
+-- Darf auswerten: nur admin
+create or replace function kasse_private.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select coalesce(kasse_private.current_role() = 'admin', false)
+$$;
+
+revoke all on function kasse_private.current_role(), kasse_private.is_allowed(), kasse_private.is_admin() from public, anon;
+grant usage on schema kasse_private to authenticated;
+grant execute on function kasse_private.current_role(), kasse_private.is_allowed(), kasse_private.is_admin() to authenticated;
+
+-- ---------------------------------------------------------------------
+-- Preisliste
+-- ---------------------------------------------------------------------
+create table if not exists public.menu_items (
+  id          text primary key check (id ~ '^[a-z0-9-]{1,40}$'),
+  category    text not null check (char_length(btrim(category)) between 1 and 40),
+  name        text not null check (char_length(btrim(name)) between 1 and 60),
+  note        text check (note is null or char_length(note) <= 120),
+  price_cents integer not null check (price_cents between 0 and 100000),
+  pfand       smallint not null default 0 check (pfand between 0 and 50),
+  sort        integer not null default 0,
+  active      boolean not null default true
+);
+
+create table if not exists public.settings (
+  key   text primary key check (key ~ '^[a-z_]{1,40}$'),
+  value jsonb not null
+);
+
+-- ---------------------------------------------------------------------
+-- Prüfung der Artikelzeilen eines Verkaufs (strikt, reihenfolgesicher)
+-- ---------------------------------------------------------------------
+create or replace function kasse_private.valid_sale_items(items jsonb)
+returns boolean
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  e jsonb;
+begin
+  if items is null or jsonb_typeof(items) <> 'array' then return false; end if;
+  if jsonb_array_length(items) > 50 then return false; end if;
+  for e in select value from jsonb_array_elements(items) loop
+    if jsonb_typeof(e) <> 'object' then return false; end if;
+    -- genau diese vier Felder, nichts anderes
+    if (select array_agg(k order by k) from jsonb_object_keys(e) k)
+       is distinct from array['item_id','name','price_cents','qty'] then
+      return false;
+    end if;
+    if jsonb_typeof(e->'item_id') <> 'string' or (e->>'item_id') !~ '^[a-z0-9-]{1,40}$' then return false; end if;
+    if jsonb_typeof(e->'name') <> 'string' or char_length(e->>'name') not between 1 and 60 then return false; end if;
+    if jsonb_typeof(e->'qty') <> 'number' or (e->>'qty') !~ '^[0-9]{1,3}$' then return false; end if;
+    if (e->>'qty')::int < 1 then return false; end if;
+    if jsonb_typeof(e->'price_cents') <> 'number' or (e->>'price_cents') !~ '^[0-9]{1,6}$' then return false; end if;
+    if (e->>'price_cents')::int > 100000 then return false; end if;
+  end loop;
+  return true;
+end
+$$;
+revoke all on function kasse_private.valid_sale_items(jsonb) from public, anon;
+grant execute on function kasse_private.valid_sale_items(jsonb) to authenticated;
+
+-- ---------------------------------------------------------------------
+-- Verkäufe
+-- ---------------------------------------------------------------------
+create table if not exists public.sales (
+  id            uuid primary key,
+  sold_at       timestamptz not null,
+  received_at   timestamptz not null default now(),
+  user_id       uuid not null default auth.uid(),
+  device        text not null check (char_length(btrim(device)) between 1 and 40),
+  items         jsonb not null check (kasse_private.valid_sale_items(items)),
+  pfand_count   integer not null default 0 check (pfand_count between 0 and 2500),
+  returns_count integer not null default 0 check (returns_count between 0 and 999),
+  pfand_cents   integer not null check (pfand_cents between 0 and 10000),
+  total_cents   integer not null check (total_cents between -1000000 and 10000000),
+  constraint sale_not_empty check (
+    case when jsonb_typeof(items) = 'array'
+         then jsonb_array_length(items) > 0 or returns_count > 0
+         else false end)
+);
+create index if not exists sales_sold_at_idx on public.sales (sold_at);
+
+-- Serverseitig festgelegte Felder: Client kann sie nicht fälschen.
+create or replace function kasse_private.sales_before_insert()
+returns trigger
+language plpgsql
+set search_path = ''
+as $$
+begin
+  new.received_at := now();
+  new.user_id := auth.uid();
+  if new.user_id is null then
+    raise exception 'not authenticated' using errcode = '42501';
+  end if;
+  -- Offline-Puffer erlaubt, aber keine Fantasie-Zeitstempel
+  if new.sold_at > now() + interval '1 day' or new.sold_at < now() - interval '60 days' then
+    raise exception 'sold_at out of range' using errcode = '23514';
+  end if;
+  return new;
+end
+$$;
+revoke all on function kasse_private.sales_before_insert() from public, anon;
+grant execute on function kasse_private.sales_before_insert() to authenticated;
+
+drop trigger if exists sales_before_insert on public.sales;
+create trigger sales_before_insert
+  before insert on public.sales
+  for each row execute function kasse_private.sales_before_insert();
+
+-- ---------------------------------------------------------------------
+-- Rechte & Row Level Security
+-- ---------------------------------------------------------------------
+alter table public.menu_items enable row level security;
+alter table public.settings   enable row level security;
+alter table public.sales      enable row level security;
+
+revoke all on public.menu_items, public.settings, public.sales from public, anon, authenticated;
+
+grant select on public.menu_items, public.settings to anon, authenticated;
+-- Nur diese Spalten darf der Client setzen (user_id/received_at nicht)
+grant insert (id, sold_at, device, items, pfand_count, returns_count, pfand_cents, total_cents)
+  on public.sales to authenticated;
+-- Für "ON CONFLICT (id) DO NOTHING" (doppelt gesendete Verkäufe) nötig
+grant select (id) on public.sales to authenticated;
+
+drop policy if exists "menu: aktive Artikel lesen" on public.menu_items;
+create policy "menu: aktive Artikel lesen" on public.menu_items
+  for select to anon, authenticated using (active);
+
+drop policy if exists "settings: lesen" on public.settings;
+create policy "settings: lesen" on public.settings
+  for select to anon, authenticated using (key in ('pfand_cents'));
+
+drop policy if exists "sales: Kasse darf eintragen" on public.sales;
+create policy "sales: Kasse darf eintragen" on public.sales
+  for insert to authenticated
+  with check (kasse_private.is_allowed() and user_id = auth.uid());
+
+-- ON CONFLICT braucht Leserecht auf die Konflikt-Spalte. Die Kasse sieht daher
+-- ausschließlich die IDs ihrer EIGENEN Verkäufe (Spaltenrecht nur auf id).
+drop policy if exists "sales: eigene IDs fuer Duplikat-Pruefung" on public.sales;
+create policy "sales: eigene IDs fuer Duplikat-Pruefung" on public.sales
+  for select to authenticated
+  using (kasse_private.is_allowed() and user_id = auth.uid());
+
+-- Keine UPDATE/DELETE-Policies auf sales → für Clients gesperrt.
+
+-- ---------------------------------------------------------------------
+-- Auswertungen (nur im Dashboard / SQL-Editor sichtbar)
+-- ---------------------------------------------------------------------
+create or replace view public.kasse_verkaufte_artikel
+with (security_invoker = true) as
+select s.id as sale_id,
+       s.sold_at,
+       s.device,
+       l.item_id,
+       l.name,
+       l.qty,
+       l.price_cents,
+       l.qty * l.price_cents as summe_cents
+from public.sales s
+cross join lateral jsonb_to_recordset(s.items)
+  as l(item_id text, name text, qty int, price_cents int);
+
+create or replace view public.kasse_umsatz_pro_artikel
+with (security_invoker = true) as
+select item_id,
+       max(name)                as name,
+       sum(qty)                 as stueck,
+       sum(summe_cents) / 100.0 as umsatz_eur
+from public.kasse_verkaufte_artikel
+group by item_id
+order by stueck desc;
+
+create or replace view public.kasse_umsatz_pro_stunde
+with (security_invoker = true) as
+select date_trunc('hour', sold_at at time zone 'Europe/Berlin') as stunde,
+       count(*)                                                as verkaeufe,
+       sum(total_cents) / 100.0                                as kasse_eur,
+       sum(pfand_count)                                        as pfand_raus,
+       sum(returns_count)                                      as pfand_zurueck
+from public.sales
+group by 1
+order by 1;
+
+revoke all on public.kasse_verkaufte_artikel, public.kasse_umsatz_pro_artikel, public.kasse_umsatz_pro_stunde
+  from public, anon, authenticated;
+
+-- =====================================================================
+--  Auswertung (nur Rolle admin, nur lesend, nur über diese Funktion)
+-- =====================================================================
+drop function if exists kasse_private.is_report_user();
+
+-- Ältere Version ohne Intervall-Parameter entfernen (sonst wäre der Aufruf mehrdeutig)
+drop function if exists public.kasse_report(date, date, time, time);
+
+-- Alle Parameter sind typisiert (date/time/int) und werden von PostgREST gebunden –
+-- es wird kein SQL aus Eingaben zusammengesetzt.
+--   p_from / p_to          Datumsbereich (inklusive), Ortszeit Europe/Berlin
+--   p_time_from / p_time_to Uhrzeit-Fenster pro Tag; gleich = ganzer Tag,
+--                           von > bis = über Mitternacht (z. B. 22:00–02:00)
+--   p_bucket_minutes       Intervall für den Zeitverlauf: 15, 30, 60 oder 1440 (Tag);
+--                           höchstens 2000 Intervalle pro Abfrage
+create or replace function public.kasse_report(
+  p_from date,
+  p_to date,
+  p_time_from time default '00:00',
+  p_time_to time default '00:00',
+  p_bucket_minutes int default 60
+)
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  result jsonb;
+begin
+  if not kasse_private.is_admin() then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  if p_from is null or p_to is null or p_time_from is null or p_time_to is null
+     or p_to < p_from or p_to - p_from > 366 then
+    raise exception 'invalid range' using errcode = '22023';
+  end if;
+  if p_bucket_minutes is null or p_bucket_minutes not in (15, 30, 60, 1440)
+     or (p_to - p_from + 1) * 1440 / p_bucket_minutes > 2000 then
+    raise exception 'invalid interval' using errcode = '22023';
+  end if;
+
+  with s as (
+    select x.*,
+           (x.sold_at at time zone 'Europe/Berlin') as local_ts
+    from public.sales x
+    where (x.sold_at at time zone 'Europe/Berlin')::date between p_from and p_to
+  ), f as (
+    select * from s
+    where p_time_from = p_time_to
+       or (p_time_from < p_time_to and local_ts::time >= p_time_from and local_ts::time < p_time_to)
+       or (p_time_from > p_time_to and (local_ts::time >= p_time_from or local_ts::time < p_time_to))
+  ), l as (
+    select f.id, f.local_ts, f.device, i.item_id, i.name, i.qty, i.price_cents
+    from f cross join lateral jsonb_to_recordset(f.items)
+      as i(item_id text, name text, qty int, price_cents int)
+  )
+  select jsonb_build_object(
+    'summary', (select jsonb_build_object(
+        'sales',            count(*),
+        'total_cents',      coalesce(sum(total_cents), 0),
+        'pfand_in_cents',   coalesce(sum(pfand_count * pfand_cents), 0),
+        'pfand_back_cents', coalesce(sum(returns_count * pfand_cents), 0),
+        'pfand_out',        coalesce(sum(pfand_count), 0),
+        'pfand_back',       coalesce(sum(returns_count), 0),
+        'first',            min(local_ts),
+        'last',             max(local_ts)) from f),
+    'goods', (select jsonb_build_object(
+        'qty',   coalesce(sum(qty), 0),
+        'cents', coalesce(sum(qty * price_cents), 0)) from l),
+    'items', coalesce((select jsonb_agg(t order by t.qty desc, t.name) from (
+        select item_id, max(name) as name, sum(qty)::int as qty, sum(qty * price_cents)::int as cents
+        from l group by item_id) t), '[]'::jsonb),
+    'hours', coalesce((select jsonb_agg(t order by t.hour) from (
+        select extract(hour from local_ts)::int as hour, count(distinct id)::int as sales,
+               sum(qty)::int as qty, sum(qty * price_cents)::int as cents
+        from l group by 1) t), '[]'::jsonb),
+    'days', coalesce((select jsonb_agg(t order by t.day) from (
+        select d.day, d.sales, d.total_cents, coalesce(q.qty, 0) as qty
+        from (select local_ts::date as day, count(*)::int as sales, sum(total_cents)::int as total_cents
+              from f group by 1) d
+        left join (select local_ts::date as day, sum(qty)::int as qty from l group by 1) q using (day)
+      ) t), '[]'::jsonb),
+    'timeline', coalesce((select jsonb_agg(b order by b.t, b.item_id) from (
+        select date_bin(make_interval(mins => p_bucket_minutes), local_ts, timestamp '2000-01-01') as t,
+               item_id, sum(qty)::int as qty, sum(qty * price_cents)::int as cents
+        from l group by 1, 2) b), '[]'::jsonb),
+    'devices', coalesce((select jsonb_agg(t order by t.device) from (
+        select device, count(*)::int as sales, sum(total_cents)::int as total_cents
+        from f group by device) t), '[]'::jsonb)
+  ) into result;
+  return result;
+end
+$$;
+revoke all on function public.kasse_report(date, date, time, time, int) from public, anon;
+grant execute on function public.kasse_report(date, date, time, time, int) to authenticated;

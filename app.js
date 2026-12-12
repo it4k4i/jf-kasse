@@ -7,6 +7,7 @@
 
   const PREFIX = Core.storagePrefix(CONFIG);
   const PREVIEW = Core.previewName(CONFIG);
+  const LOGIN_DOMAIN = Core.loginDomain(CONFIG);
   const PRICE_KEY = `${PREFIX}:prices:v1`;
   const UNLOCK_KEY = `${PREFIX}:unlocked`;
   const THEME_KEY = "jfw-kasse:theme"; // Dark Mode gilt überall gleich
@@ -202,7 +203,9 @@
     $("#total").textContent = money(Math.abs(t.total));
 
     $("#payBlock").hidden = t.total <= 0;
-    $("#given").textContent = state.given ? money(state.given) : "–";
+    // Feld nur überschreiben, wenn gerade nicht darin getippt wird
+    const givenInput = $("#givenInput");
+    if (document.activeElement !== givenInput) givenInput.value = Core.centsToInput(state.given);
     const changeRow = $(".pay-head.change");
     if (!state.given) {
       $("#changeLabel").textContent = "Rückgeld";
@@ -281,6 +284,12 @@
     $("#priceInput").select();
   }
 
+  // Nur Ziffern und ein Komma zulassen – schon beim Tippen
+  $("#priceInput").addEventListener("input", (e) => {
+    const clean = Core.sanitizeDecimal(e.target.value);
+    if (clean !== e.target.value) e.target.value = clean;
+  });
+
   $("#priceForm").addEventListener("submit", (e) => {
     const action = e.submitter ? e.submitter.value : "save";
     if (action === "cancel") return;
@@ -346,6 +355,19 @@
     renderCart();
   });
 
+  // Gegebenen Betrag direkt eintippen: nur Ziffern + ein Komma
+  const givenInput = $("#givenInput");
+  givenInput.addEventListener("input", () => {
+    const clean = Core.sanitizeDecimal(givenInput.value);
+    if (clean !== givenInput.value) givenInput.value = clean;
+    const cents = Core.parseGiven(clean);
+    state.given = cents == null ? 0 : cents;
+    renderCart();
+  });
+  givenInput.addEventListener("focus", () => givenInput.select());
+  givenInput.addEventListener("blur", () => { givenInput.value = Core.centsToInput(state.given); });
+  givenInput.addEventListener("keydown", (e) => { if (e.key === "Enter") givenInput.blur(); });
+
   $("#done").addEventListener("click", finishSale);
 
   $("#editToggle").addEventListener("click", () => {
@@ -389,7 +411,9 @@
     $("#syncMenu").textContent = s.menuFetchedAt
       ? `aus Supabase, Stand ${timeFmt.format(s.menuFetchedAt)} Uhr`
       : "lokale Liste (items.js)";
-    $("#syncUser").textContent = s.loggedIn ? (s.email || "ja") : "nein";
+    const shown = s.email && LOGIN_DOMAIN && s.email.endsWith(`@${LOGIN_DOMAIN}`)
+      ? s.email.slice(0, -LOGIN_DOMAIN.length - 1) : s.email;
+    $("#syncUser").textContent = s.loggedIn ? (shown || "ja") : "nein";
     $("#loginBlock").hidden = s.loggedIn;
     $("#loginBtn").hidden = s.loggedIn;
     $("#logoutBtn").hidden = !s.loggedIn;
@@ -400,6 +424,19 @@
     const e = $("#syncError");
     e.textContent = msg || "";
     e.hidden = !msg;
+  }
+
+  // Mit Login-Domain: Benutzername statt E-Mail
+  if (LOGIN_DOMAIN) {
+    const input = $("#loginEmail");
+    $("#loginEmailLabel").textContent = "Benutzername";
+    input.type = "text";
+    input.maxLength = 64;
+    input.placeholder = "z. B. kasse";
+    input.addEventListener("input", () => {
+      const clean = Core.sanitizeUsername(input.value);
+      if (clean !== input.value) input.value = clean;
+    });
   }
 
   $("#syncBtn").addEventListener("click", () => {
@@ -434,7 +471,9 @@
       btn.disabled = true;
       showSyncError("");
       try {
-        await Sync.login($("#loginEmail").value, $("#loginPassword").value);
+        const email = Core.loginEmail($("#loginEmail").value, LOGIN_DOMAIN);
+        if (!email) throw new Error(LOGIN_DOMAIN ? "Benutzername: nur a–z, 0–9, . - _" : "Bitte gültige E-Mail eingeben");
+        await Sync.login(email, $("#loginPassword").value);
         $("#loginPassword").value = "";
         refreshMenu();
         syncDlg.close();
@@ -630,7 +669,8 @@
     renderPin();
   }
 
-  if ("serviceWorker" in navigator && location.protocol === "https:") {
+  // Nur in sicheren Kontexten (HTTPS bzw. localhost) – dort erlauben Browser Service Worker
+  if ("serviceWorker" in navigator && window.isSecureContext) {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
 })();

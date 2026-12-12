@@ -74,6 +74,8 @@ jobs:
     needs: test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
+    outputs:
+      page_url: ${{ steps.deployment.outputs.page_url }}
     concurrency:
       group: pages-deploy
       cancel-in-progress: false
@@ -100,6 +102,7 @@ jobs:
           KASSE_PASSWORD: ${{ secrets.KASSE_PASSWORD }}
           SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
           SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          KASSE_LOGIN_DOMAIN: ${{ secrets.KASSE_LOGIN_DOMAIN }}
           KASSE_PASSWORD_PREVIEW: ${{ secrets.KASSE_PASSWORD_PREVIEW }}
           SUPABASE_URL_PREVIEW: ${{ secrets.SUPABASE_URL_PREVIEW }}
           SUPABASE_ANON_KEY_PREVIEW: ${{ secrets.SUPABASE_ANON_KEY_PREVIEW }}
@@ -111,3 +114,71 @@ jobs:
           path: _site
       - id: deployment
         uses: actions/deploy-pages@v4
+
+  # Angriffs-Scan gegen das LIVE-Deployment (wie ein Angreifer von außen)
+  #   main   → nur passive Prüfungen (echte Daten werden nie angefasst)
+  #   Branch → zusätzlich aktive Angriffe gegen das Test-Projekt
+  security-scan:
+    needs: deploy
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Werkzeuge installieren
+        run: |
+          pip install pytest==8.* playwright==1.*
+          python -m playwright install --with-deps chromium
+
+      - name: Ziel bestimmen
+        id: target
+        env:
+          BRANCH: ${{ github.ref_name }}     # als Variable, nie direkt ins Skript
+          PAGE_URL: ${{ needs.deploy.outputs.page_url }}
+        run: python tools/scan_target.py >> "$GITHUB_OUTPUT"
+
+      - name: Angriffs-Scan
+        if: steps.target.outputs.skip != '1'
+        env:
+          LIVE_URL: ${{ steps.target.outputs.url }}
+          LIVE_ACTIVE: ${{ steps.target.outputs.active }}
+          LIVE_EXPECT_BUILD: ${{ github.sha }}
+          PROD_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          LIVE_KASSE_USER: ${{ secrets.TEST_KASSE_USER }}
+          LIVE_KASSE_PASSWORD: ${{ secrets.TEST_KASSE_PASSWORD }}
+          LIVE_ADMIN_USER: ${{ secrets.TEST_ADMIN_USER }}
+          LIVE_ADMIN_PASSWORD: ${{ secrets.TEST_ADMIN_PASSWORD }}
+          LIVE_FORBIDDEN_STRINGS: |
+            ${{ secrets.KASSE_PASSWORD }}
+            ${{ secrets.KASSE_PASSWORD_PREVIEW }}
+            ${{ secrets.TEST_KASSE_PASSWORD }}
+            ${{ secrets.TEST_ADMIN_PASSWORD }}
+        run: python -m pytest tests/live -v -rs --junitxml=security-scan.xml
+
+      - name: OWASP ZAP Baseline (nur Bericht)
+        if: steps.target.outputs.skip != '1'
+        continue-on-error: true
+        env:
+          LIVE_URL: ${{ steps.target.outputs.url }}
+        run: |
+          mkdir -p zap && chmod 777 zap
+          docker run --rm -v "$PWD/zap:/zap/wrk:rw" ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t "$LIVE_URL" -r zap-report.html -I
+
+      - name: Berichte speichern
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-scan
+          path: |
+            security-scan.xml
+            zap/zap-report.html
+          if-no-files-found: ignore
+

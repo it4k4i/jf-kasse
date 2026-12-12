@@ -1,0 +1,29 @@
+-- =====================================================================
+--  Startdaten: aktuelle Getränkekarte + Pfand + Kassen-Benutzer
+--  Nach schema.sql ausführen. Bestehende Artikel werden aktualisiert.
+-- =====================================================================
+
+insert into public.menu_items (id, category, name, note, price_cents, pfand, sort) values
+  ('gluehwein-rot',   'Heißes & Warmes',   'Roter Glühwein',   null,            250,  1, 10),
+  ('gluehwein-apfel', 'Heißes & Warmes',   'Apfelglühwein',    null,            250,  1, 20),
+  ('kinderpunsch',    'Heißes & Warmes',   'Kinderpunsch',     null,            200,  1, 30),
+  ('schuss',          'Heißes & Warmes',   '+ Schuss',         'Amaretto, Rum', 100,  0, 40),
+  ('augustiner-hell', 'Bier',              'Augustiner Hell',  '0,33 l',        250,  1, 50),
+  ('likoer',          'Liköre & Schnäpse', 'Likör / Schnaps',
+     'Black Moon · Kaiserbirn · Eierlikör · Koasa Nuss · Zwetschge · Haselnuss',  200,  1, 60),
+  ('brettchen',       'Liköre & Schnäpse', 'Brettchen (11er)', null,           2000, 11, 70)
+on conflict (id) do update set
+  category = excluded.category, name = excluded.name, note = excluded.note,
+  price_cents = excluded.price_cents, pfand = excluded.pfand, sort = excluded.sort;
+
+insert into public.settings (key, value) values ('pfand_cents', '100')
+on conflict (key) do update set value = excluded.value;
+
+-- Die beiden Benutzer (E-Mails klein schreiben, genauso in Supabase unter
+-- Authentication → Users anlegen):
+--   kasse = darf nur abrechnen
+--   admin = darf abrechnen und die Auswertung sehen
+insert into kasse_private.users (email, role) values
+  ('kasse@example.com', 'kasse'),
+  ('admin@example.com', 'admin')
+on conflict (email) do update set role = excluded.role;

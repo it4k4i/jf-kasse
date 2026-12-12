@@ -69,10 +69,14 @@
         </div>
 
         <div id="payBlock" class="pay">
-          <div class="pay-head">
+          <label class="pay-head given-row" for="givenInput">
             <span>Gegeben</span>
-            <strong id="given">–</strong>
-          </div>
+            <span class="given-field">
+              <input id="givenInput" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done"
+                     maxlength="7" placeholder="0,00" aria-label="Gegebener Betrag in Euro">
+              <span class="given-euro">€</span>
+            </span>
+          </label>
           <div id="cashButtons" class="cash"></div>
           <div class="pay-head change">
             <span id="changeLabel">Rückgeld</span>
@@ -93,12 +97,12 @@
   </div>
 
   <dialog id="priceDialog">
-    <form id="priceForm" method="dialog">
+    <form id="priceForm" method="dialog" novalidate>
       <h3 id="priceName"></h3>
       <p class="muted">Standardpreis: <span id="priceBase"></span></p>
       <label class="field">
         Neuer Preis in €
-        <input id="priceInput" inputmode="decimal" autocomplete="off" enterkeyhint="done" maxlength="10">
+        <input id="priceInput" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" maxlength="7">
       </label>
       <p id="priceError" class="error" hidden>Bitte einen gültigen Betrag eingeben, z. B. 2,50</p>
       <div class="dlg-actions">
@@ -110,7 +114,7 @@
   </dialog>
 
   <dialog id="syncDialog">
-    <form id="syncForm" method="dialog">
+    <form id="syncForm" method="dialog" novalidate>
       <h3>Synchronisierung</h3>
       <dl class="sync-info">
         <dt>Status</dt><dd id="syncState"></dd>
@@ -128,8 +132,8 @@
 
       <div id="loginBlock">
         <label class="field">
-          E-Mail
-          <input id="loginEmail" type="email" autocomplete="username" maxlength="200">
+          <span id="loginEmailLabel">E-Mail</span>
+          <input id="loginEmail" type="email" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="200">
         </label>
         <label class="field">
           Passwort

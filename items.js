@@ -41,6 +41,10 @@ window.CONFIG = {
   supabaseUrl: "",
   supabaseAnonKey: "",
 
+  // Login-Domain (optional, GitHub-Secret KASSE_LOGIN_DOMAIN): Ist sie gesetzt,
+  // tippt man beim Anmelden nur "kasse" statt "kasse@domain.de".
+  loginDomain: "",
+
   // Wird nur beim Bauen einer Branch-Vorschau gesetzt – nicht von Hand ändern.
   preview: "",
 };
