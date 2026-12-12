@@ -121,8 +121,8 @@ def inject_items_js(src: str, env: dict, preview: str = "") -> str:
     kasse_user = check_kasse_user(env.get("KASSE_USER", "kasse"))
     src = _replace_once(src, r'(kasseUser:\s*)"[^"]*"', json.dumps(kasse_user), "kasseUser")
     if url and (domain or "@" in kasse_user):
-        for w in password_warnings(env.get("KASSE_PASSWORD", "")):
-            print(f"::warning::{w}", file=sys.stderr)
+        for _ in password_warnings(env.get("KASSE_PASSWORD", "")):
+            print("::warning::Passwortanforderungen nicht erfüllt.", file=sys.stderr)
     if preview:
         if not SLUG_RE.match(preview):
             raise ConfigError("Ungültiger Vorschau-Name")
