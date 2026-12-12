@@ -12,6 +12,39 @@
   --radius: 14px;
   --shadow: 0 1px 3px rgba(58, 36, 32, .12), 0 4px 12px rgba(58, 36, 32, .06);
   --safe-b: env(safe-area-inset-bottom, 0px);
+  --soft: #f6efe9;          /* Stepper, Geld-Tasten */
+  --soft-active: #e6dad2;
+  --ok-bg: #eaf6ef;         /* Rückgabe, Passend */
+  --ok-line: #b9dfc8;
+  --warn-bg: #fde8c8;  --warn-fg: #7a4a00;
+  --info-bg: #dff1ff;  --info-fg: #0b4a75;
+  --changed: #f0a73a;
+  --edit-line: #6aaee0;
+  --price: var(--red);
+  color-scheme: light;
+}
+
+/* ---------- Dark Mode ---------- */
+:root[data-theme="dark"] {
+  --bg: #17110f;
+  --card: #241b18;
+  --text: #f3ebe6;
+  --muted: #a8968f;
+  --line: #3a2e2a;
+  --brown: #2a1b18;
+  --brown-2: #d6b3a8;
+  --green: #5cc98a;
+  --shadow: 0 1px 3px rgba(0, 0, 0, .5);
+  --soft: #2f2421;
+  --soft-active: #3d302c;
+  --ok-bg: #1b2e23;
+  --ok-line: #2f5a41;
+  --warn-bg: #3d2c10;  --warn-fg: #f5c97a;
+  --info-bg: #10293d;  --info-fg: #9fd0f5;
+  --changed: #e0962a;
+  --edit-line: #4f8fc0;
+  --price: #ff7a6b;
+  color-scheme: dark;
 }
 
 * { box-sizing: border-box; }
@@ -49,8 +82,9 @@ button {
 }
 .btn:active { transform: scale(.97); }
 .btn.small { min-height: 34px; padding: .3rem .7rem; font-size: .9rem; }
+.btn.icon { padding: .4rem .6rem; min-width: 44px; font-size: 1.15rem; line-height: 1; }
 .btn.ghost { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .35); }
-.btn.ghost[aria-pressed="true"] { background: #fff; color: var(--brown); }
+.btn.ghost[aria-pressed="true"] { background: #fff; color: #3a2420; }
 .btn.primary { background: var(--red); border-color: var(--red); color: #fff; }
 .btn.primary:active { background: var(--red-dark); }
 .btn.big { width: 100%; min-height: 60px; font-size: 1.15rem; }
@@ -101,8 +135,8 @@ button {
   display: flex; align-items: center; justify-content: space-between; gap: .75rem;
   padding: .5rem 1rem; font-weight: 600; font-size: .95rem;
 }
-.banner.warn { background: #fde8c8; color: #7a4a00; }
-.banner.edit { background: #dff1ff; color: #0b4a75; }
+.banner.warn { background: var(--warn-bg); color: var(--warn-fg); }
+.banner.edit { background: var(--info-bg); color: var(--info-fg); }
 
 /* ---------- Layout ---------- */
 .layout {
@@ -140,7 +174,7 @@ button {
 .tile:active { transform: scale(.96); }
 .tile .name { font-weight: 700; font-size: 1.05rem; hyphens: auto; -webkit-hyphens: auto; overflow-wrap: break-word; }
 .tile .note { font-size: .75rem; color: var(--muted); margin-top: .15rem; }
-.tile .price { font-weight: 700; color: var(--red); margin-top: .5rem; font-size: 1.05rem; }
+.tile .price { font-weight: 700; color: var(--price); margin-top: .5rem; font-size: 1.05rem; }
 .tile .pfand-hint { font-size: .72rem; color: var(--muted); font-weight: 500; }
 .tile .badge {
   position: absolute; bottom: 10px; right: 10px;
@@ -150,11 +184,11 @@ button {
   background: var(--red); color: #fff;
   font-weight: 700; font-size: .9rem;
 }
-.tile.changed { border-color: #f0a73a; }
-.tile.return { background: #eaf6ef; }
+.tile.changed { border-color: var(--changed); }
+.tile.return { background: var(--ok-bg); }
 .tile.return .price { color: var(--green); }
 .tile.return .badge { background: var(--green); }
-.editing .tile { border-style: dashed; border-color: #6aaee0; }
+.editing .tile { border-style: dashed; border-color: var(--edit-line); }
 
 /* ---------- Cart ---------- */
 .cart {
@@ -183,7 +217,7 @@ button {
 .stepper button {
   width: 40px; height: 40px;
   border: 1px solid var(--line); border-radius: 10px;
-  background: var(--bg);
+  background: var(--soft);
   font-size: 1.3rem; font-weight: 700; line-height: 1;
 }
 .stepper output { min-width: 1.8em; text-align: center; font-weight: 700; font-variant-numeric: tabular-nums; }
@@ -200,22 +234,24 @@ button {
 .pay-head { display: flex; justify-content: space-between; align-items: baseline; font-variant-numeric: tabular-nums; }
 .pay-head strong { font-size: 1.2rem; }
 .pay-head.change strong { font-size: 1.6rem; color: var(--green); }
-.pay-head.change.missing strong { color: var(--red); }
+.pay-head.change.missing strong { color: var(--price); }
 .cash { display: grid; grid-template-columns: repeat(3, 1fr); gap: .5rem; }
 .cash button {
   min-height: 52px;
   border: 1px solid var(--line); border-radius: 10px;
-  background: var(--bg);
+  background: var(--soft);
   font-weight: 700; font-size: 1.05rem;
 }
-.cash button:active { background: var(--line); }
-.cash .exact { background: #eaf6ef; border-color: #b9dfc8; }
+.cash button:active { background: var(--soft-active); }
+.cash .exact { background: var(--ok-bg); border-color: var(--ok-line); }
 
 /* ---------- Dialog ---------- */
 dialog {
   border: 0; border-radius: var(--radius);
   padding: 1.2rem; width: min(380px, 92vw);
   box-shadow: 0 20px 60px rgba(0, 0, 0, .3);
+  background: var(--card);
+  color: var(--text);
 }
 dialog::backdrop { background: rgba(36, 26, 23, .5); }
 dialog h3 { margin: 0 0 .2rem; }
@@ -224,10 +260,12 @@ dialog h3 { margin: 0 0 .2rem; }
   font: inherit; font-size: 1.5rem;
   padding: .5rem .7rem;
   border: 2px solid var(--line); border-radius: 10px;
+  background: var(--bg); color: var(--text);
 }
 .field input:focus { outline: none; border-color: var(--red); }
-.error { color: var(--red); font-size: .9rem; margin: .4rem 0 0; }
-.dlg-actions { display: flex; gap: .5rem; justify-content: flex-end; margin-top: 1rem; flex-wrap: wrap; }
+.error { color: var(--price); font-size: .9rem; margin: .4rem 0 0; }
+.dlg-actions { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: .5rem; margin-top: 1rem; }
+.dlg-actions .btn { padding: .6rem .4rem; }
 
 /* ---------- Mobile ---------- */
 .mobile-bar { display: none; }
@@ -256,5 +294,12 @@ dialog h3 { margin: 0 0 .2rem; }
     box-shadow: 0 -4px 16px rgba(0, 0, 0, .2);
   }
   .mobile-bar strong { font-size: 1.4rem; font-variant-numeric: tabular-nums; }
+  .mobile-bar span { white-space: nowrap; font-size: .9rem; }
   .mobile-bar .arrow { font-size: .85rem; opacity: .8; }
+}
+
+@media (max-width: 400px) {
+  .mobile-bar { gap: .5rem; padding-left: .75rem; padding-right: .75rem; }
+  .mobile-bar .arrow { display: none; }
+  .mobile-bar span { font-size: .85rem; }
 }

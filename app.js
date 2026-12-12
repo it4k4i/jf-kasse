@@ -419,6 +419,33 @@
 
   $("#lockBtn").addEventListener("click", lock);
 
+  /* ---------------- Dark Mode ---------------- */
+
+  const THEME_KEY = "jfw-kasse:theme";
+  const root = document.documentElement;
+  const metaTheme = document.querySelector('meta[name="theme-color"]');
+
+  function applyTheme(theme) {
+    root.dataset.theme = theme;
+    if (metaTheme) metaTheme.content = theme === "dark" ? "#2a1b18" : "#3a2420";
+    $("#themeToggle").textContent = theme === "dark" ? "☀" : "☾";
+  }
+
+  $("#themeToggle").addEventListener("click", () => {
+    const next = root.dataset.theme === "dark" ? "light" : "dark";
+    try { localStorage.setItem(THEME_KEY, next); } catch { /* ignorieren */ }
+    applyTheme(next);
+  });
+
+  // Systemwechsel übernehmen, solange nicht manuell gewählt wurde
+  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", (e) => {
+    let saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch { /* ignorieren */ }
+    if (!saved) applyTheme(e.matches ? "dark" : "light");
+  });
+
+  applyTheme(root.dataset.theme === "dark" ? "dark" : "light");
+
   /* ---------------- Bildschirm wach halten ---------------- */
 
   let wakeLock = null;

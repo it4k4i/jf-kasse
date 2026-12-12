@@ -10,6 +10,15 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
+  <script>
+    // Theme vor dem ersten Zeichnen setzen (kein Aufblitzen)
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem("jfw-kasse:theme"); } catch (e) {}
+      if (t !== "light" && t !== "dark") t = matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -36,6 +45,7 @@
         <span id="subtitle"></span>
       </div>
       <div class="top-actions">
+        <button id="themeToggle" class="btn ghost icon" type="button" aria-label="Dark Mode umschalten">◐</button>
         <button id="editToggle" class="btn ghost" aria-pressed="false">Preise ändern</button>
         <button id="lockBtn" class="btn ghost" aria-label="Sperren">Sperren</button>
       </div>
