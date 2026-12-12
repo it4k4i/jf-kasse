@@ -138,9 +138,12 @@ def test_kasse_user_standard_und_ungueltig():
 
 
 def test_warnung_bei_schwachem_passwort_mit_auto_login(capfd):
-    ic.inject_items_js(ITEMS, {**GOOD, "KASSE_PASSWORD": "112233", "KASSE_LOGIN_DOMAIN": "x.de"})
+    out = ic.inject_items_js(ITEMS, {**GOOD, "KASSE_PASSWORD": "112233", "KASSE_LOGIN_DOMAIN": "x.de"})
+    assert run_js_config(out)["kasseUser"] == "kasse"           # nur Warnung: Build läuft weiter, kein Abbruch
     err = capfd.readouterr().err
-    assert "kürzer als 10" in err and "nur aus Ziffern" in err
+    assert err.count("::warning::") == 1 and "kürzer als 10" in err
+    ic.inject_items_js(ITEMS, {**GOOD, "KASSE_PASSWORD": "1234567890", "KASSE_LOGIN_DOMAIN": "x.de"})
+    assert capfd.readouterr().err == ""                         # nur Ziffern, aber lang genug: keine Warnung
     ic.inject_items_js(ITEMS, {**GOOD, "KASSE_PASSWORD": "Gluehwein-am-Stand-7", "KASSE_LOGIN_DOMAIN": "x.de"})
     assert capfd.readouterr().err == ""
     ic.inject_items_js(ITEMS, {"KASSE_PASSWORD": "1234"})      # ohne Supabase: kein Auto-Login, keine Warnung

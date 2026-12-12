@@ -70,14 +70,11 @@ def check_kasse_user(user: str) -> str:
     return u
 
 
-def password_warnings(pw: str) -> list[str]:
-    """Mit Auto-Login ist das Kassen-Passwort auch das Supabase-Passwort – Hinweis bei schwachen Passwörtern."""
-    out = []
-    if len(pw) < 10:
-        out.append("KASSE_PASSWORD ist kürzer als 10 Zeichen – mit Auto-Login ist es auch das Supabase-Passwort von 'kasse'.")
-    if pw.isdigit():
-        out.append("KASSE_PASSWORD besteht nur aus Ziffern – lässt sich aus dem Hash in der Seite schnell erraten.")
-    return out
+# Mit Auto-Login ist das Kassen-Passwort auch das Supabase-Passwort – Hinweis bei zu kurzen Passwörtern.
+# Die Meldungen sind feste Texte: geloggt wird nur der Text, nie etwas aus dem Passwort selbst.
+PW_MIN_LEN = 10
+PW_SHORT_WARNING = (f"KASSE_PASSWORD ist kürzer als {PW_MIN_LEN} Zeichen – "
+                    "mit Auto-Login ist es auch das Supabase-Passwort von 'kasse'.")
 
 
 def _jwt_role(key: str) -> str | None:
@@ -121,8 +118,8 @@ def inject_items_js(src: str, env: dict, preview: str = "") -> str:
     kasse_user = check_kasse_user(env.get("KASSE_USER", "kasse"))
     src = _replace_once(src, r'(kasseUser:\s*)"[^"]*"', json.dumps(kasse_user), "kasseUser")
     if url and (domain or "@" in kasse_user):
-        for _ in password_warnings(env.get("KASSE_PASSWORD", "")):
-            print("::warning::Passwortanforderungen nicht erfüllt.", file=sys.stderr)
+        if len(env.get("KASSE_PASSWORD", "")) < PW_MIN_LEN:
+            print(f"::warning::{PW_SHORT_WARNING}", file=sys.stderr)
     if preview:
         if not SLUG_RE.match(preview):
             raise ConfigError("Ungültiger Vorschau-Name")
