@@ -45,6 +45,10 @@ window.CONFIG = {
   // tippt man beim Anmelden nur "kasse" statt "kasse@domain.de".
   loginDomain: "",
 
+  // Benutzer für die automatische Anmeldung nach der PIN-Eingabe
+  // (Supabase-Passwort dieses Benutzers = Kassen-Passwort). Leer = aus.
+  kasseUser: "kasse",
+
   // Wird nur beim Bauen einer Branch-Vorschau gesetzt – nicht von Hand ändern.
   preview: "",
 };

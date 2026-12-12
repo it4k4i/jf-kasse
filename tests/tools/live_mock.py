@@ -120,6 +120,12 @@ class Mock:
                 return 400, {"code": "22023"}
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", p.get("p_time_from", "00:00")):
                 return 400, {"code": "22008"}
+            # wie die Datenbank: Intervall erlaubt und höchstens 2000 Intervalle
+            from datetime import date
+            m = p.get("p_bucket_minutes", 60)
+            days = (date.fromisoformat(p["p_to"]) - date.fromisoformat(p["p_from"])).days + 1
+            if m not in (15, 30, 60, 1440) or days * 1440 / m > 2000:
+                return 400, {"code": "22023", "message": "invalid interval"}
             return 200, {"summary": {"sales": len(self.sales)}}
 
         return 404, {"message": "not found"}

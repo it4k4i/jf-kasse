@@ -320,3 +320,40 @@ def test_verlauf_xss_im_artikelnamen(page, base_url, sb):
     page.wait_for_timeout(200)
     assert page.evaluate("window.__xss") is None
     assert page.locator("#timeline img").count() == 0
+
+
+
+def test_auswertung_uebernimmt_admin_anmeldung_der_kasse(page, base_url, sb):
+    import json as _j
+    tok = sb._issue(90, admin=True)
+    expired = {"access_token": tok["access_token"], "refresh_token": tok["refresh_token"], "expires_at": 1,
+               "email": "admin@test.de", "role": "admin"}
+    init = f"localStorage.setItem('jfw-kasse:sb-session', {_j.dumps(_j.dumps(expired))});"
+    open_kasse(page, base_url, sb, unlock=False, path="auswertung/index.html", before=init, domain="test.de")
+    expect(page.locator("#results")).to_be_visible()                 # kein Login-Formular
+    assert any("refresh_token" in r[1] for r in sb.requests)          # abgelaufene Anmeldung erneuert …
+    stored = page.evaluate("JSON.parse(localStorage.getItem('jfw-kasse:sb-session'))")
+    assert stored["refresh_token"] != tok["refresh_token"] and stored["role"] == "admin"   # … und für die Kasse gespeichert
+    expect(page.locator("#kasseLink")).to_have_attribute("href", "../")
+
+
+def test_auswertung_uebernimmt_keine_kassen_anmeldung(page, base_url, sb):
+    import json as _j
+    tok = sb._issue(91)
+    s = {"access_token": tok["access_token"], "refresh_token": tok["refresh_token"], "expires_at": 4102444800,
+         "email": "kasse@test.de", "role": "kasse"}
+    init = f"localStorage.setItem('jfw-kasse:sb-session', {_j.dumps(_j.dumps(s))});"
+    open_kasse(page, base_url, sb, unlock=False, path="auswertung/index.html", before=init)
+    expect(page.locator("#loginView")).to_be_visible()
+    assert sb.report_calls == []
+
+
+def test_gefaelschte_admin_rolle_im_speicher_hilft_nicht(page, base_url, sb):
+    import json as _j
+    tok = sb._issue(92)                                               # echter kasse-Token …
+    s = {"access_token": tok["access_token"], "refresh_token": tok["refresh_token"], "expires_at": 4102444800,
+         "email": "kasse@test.de", "role": "admin"}                   # … aber Rolle im Speicher gefälscht
+    init = f"localStorage.setItem('jfw-kasse:sb-session', {_j.dumps(_j.dumps(s))});"
+    open_kasse(page, base_url, sb, unlock=False, path="auswertung/index.html", before=init)
+    expect(page.locator("#status")).to_contain_text("Kein Zugriff")   # Server lehnt ab
+    expect(page.locator("#results")).to_be_hidden()

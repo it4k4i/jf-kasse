@@ -9,6 +9,7 @@
 | Abschließen | **Nächster Kunde** – der Verkauf wird protokolliert |
 | Notfall-Preis | **Preise ändern** → Kachel antippen. Gilt nur auf diesem Gerät |
 | Sperren | **Sperren** oben rechts |
+| Auswertung | Ist ein **Admin** angemeldet (Punkt oben → als `admin` anmelden), erscheint oben der Reiter **Auswertung** (auf dem Handy 📊). Die Auswertung öffnet sich ohne zweite Anmeldung |
 
 **Der Punkt oben zeigt den Sync-Status:**
 

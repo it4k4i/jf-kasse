@@ -47,6 +47,19 @@ insert into public.sales (id, sold_at, user_id, device, items, pfand_count, retu
    '[]', 0, 5, 100, -500);
 alter table public.sales enable trigger sales_before_insert;
 
+-- ---------- Rolle ----------
+set local role anon;
+select kasse_test.fails('anon: Rolle abfragen', $q$select public.kasse_role()$q$, '42501');
+reset role;
+set local role authenticated;
+select set_config('request.jwt.claims', '{"sub":"11111111-1111-4111-8111-111111111111","email":"kasse@test.de"}', true);
+select kasse_test.eq('Rolle: kasse', public.kasse_role(), 'kasse');
+select set_config('request.jwt.claims', '{"sub":"33333333-3333-4333-8333-333333333333","email":"ADMIN@test.de"}', true);
+select kasse_test.eq('Rolle: admin (Groß/Klein egal)', public.kasse_role(), 'admin');
+select set_config('request.jwt.claims', '{"sub":"44444444-4444-4444-8444-444444444444","email":"fremd@test.de"}', true);
+select kasse_test.eq('Rolle: fremd = keine', public.kasse_role(), null::text);
+reset role;
+
 -- ---------- Zugriff ----------
 set local role anon;
 select kasse_test.fails('anon: Auswertung', $q$select public.kasse_report('2026-12-01', '2026-12-31')$q$, '42501');

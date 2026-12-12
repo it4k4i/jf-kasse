@@ -50,6 +50,7 @@
       pending: outbox().length,
       loggedIn: Boolean(session),
       email: session ? session.email : null,
+      role: session && (session.role === "admin" || session.role === "kasse") ? session.role : null,
       device: device().name,
       online: navigator.onLine !== false,
     };
@@ -124,8 +125,23 @@
       refresh_token: d.refresh_token,
       expires_at: expiresAt,
       email: email || (d.user && d.user.email) || (session && session.email) || null,
+      role: session && !email ? session.role || null : null,
     };
     ls.set(K.session, session);
+  }
+
+  /** Rolle (kasse/admin) beim Server erfragen – steuert den Reiter „Auswertung“ */
+  async function fetchRole() {
+    try {
+      const token = await accessToken();
+      if (!token) return;
+      const res = await request("/rest/v1/rpc/kasse_role", { method: "POST", token, body: {} });
+      if (!res.ok || !session) return;
+      const role = await res.json();
+      session.role = role === "admin" || role === "kasse" ? role : null;
+      ls.set(K.session, session);
+      emit();
+    } catch { /* offline – später erneut */ }
   }
 
   async function login(email, password) {
@@ -148,6 +164,7 @@
     status.lastError = null;
     emit();
     flush();
+    fetchRole();
   }
 
   function logout() {
@@ -161,6 +178,9 @@
   let refreshing = null;
   async function accessToken(force = false) {
     if (!session) return null;
+    // Ein anderer Tab (z. B. die Auswertung) kann die Anmeldung schon erneuert haben
+    const stored = loadSession();
+    if (stored && stored.refresh_token !== session.refresh_token) session = { ...stored, role: stored.role ?? session.role };
     if (!force && session.expires_at - 60 > Date.now() / 1000) return session.access_token;
     if (!refreshing) {
       refreshing = (async () => {
@@ -309,7 +329,7 @@
     enabled,
     status: snapshot,
     subscribe(fn) { listeners.add(fn); fn(snapshot()); return () => listeners.delete(fn); },
-    record, flush, login, logout, fetchMenu, cachedMenu, device, setDeviceName,
+    record, flush, login, logout, fetchMenu, fetchRole, cachedMenu, device, setDeviceName,
     _stop() { clearInterval(retryTimer); },
   });
 })();

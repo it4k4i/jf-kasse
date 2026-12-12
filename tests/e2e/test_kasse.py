@@ -500,7 +500,7 @@ def test_benutzername_kann_domain_nicht_umgehen(page, base_url, sb):
     page.fill("#loginPassword", "richtig")
     page.click("#loginBtn")
     expect(page.locator("#syncError")).to_have_text("Benutzername: nur a–z, 0–9, . - _")
-    assert sb.login_emails == []
+    assert "chef@andere-domain.de" not in sb.login_emails
 
 
 def test_ohne_domain_braucht_es_eine_email(page, base_url, sb):
@@ -563,3 +563,97 @@ def test_gegeben_enter_formatiert(page, base_url):
     page.press("#givenInput", "Enter")
     assert page.input_value("#givenInput") == "10,50"
     assert change(page) == "7,50 €"
+
+
+
+# ---------------------------------------------------------------- Automatische Anmeldung
+
+def test_auto_login_nach_pin(page, base_url, sb):
+    sb.password = PIN                       # Supabase-Passwort von kasse = Kassen-Passwort
+    open_kasse(page, base_url, sb, domain="test.de")
+    page.wait_for_timeout(400)
+    assert sb.login_emails == ["kasse@test.de"]
+    expect(page.locator("#syncBtn")).to_have_attribute("data-state", "ok")
+    expect(page.locator("#syncDialog")).not_to_be_visible()
+    expect(page.locator("#reportTab")).to_be_hidden()            # kasse sieht keinen Reiter
+    tap(page, "kinderpunsch")
+    page.click("#done")
+    wait_sent(page)
+    assert len(sb.sales) == 1
+    # PIN steht nirgends im Speicher
+    assert PIN not in page.evaluate("JSON.stringify(localStorage) + JSON.stringify(sessionStorage)")
+
+
+def test_auto_login_falsches_passwort(page, base_url, sb):
+    open_kasse(page, base_url, sb, domain="test.de")             # sb.password ist ein anderes
+    page.wait_for_timeout(400)
+    assert sb.login_emails == ["kasse@test.de"]
+    expect(page.locator("#syncBtn")).to_have_attribute("data-state", "err")
+    page.click("#syncBtn")
+    expect(page.locator("#syncState")).to_contain_text("Automatische Anmeldung fehlgeschlagen")
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    page.wait_for_timeout(300)
+    assert len(sb.login_emails) == 1, "falsches Passwort darf nicht dauernd wiederholt werden"
+
+
+def test_auto_login_offline_dann_online(page, base_url, sb):
+    sb.password = PIN
+    sb.offline = True
+    open_kasse(page, base_url, sb, domain="test.de")
+    tap(page, "kinderpunsch")
+    page.click("#done")                                         # Verkauf wartet lokal
+    sb.offline = False
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    wait_sent(page)
+    assert sb.login_emails[-1] == "kasse@test.de"
+    assert len(sb.sales) == 1
+
+
+def test_kein_auto_login_ohne_domain(page, base_url, sb):
+    sb.password = PIN
+    open_kasse(page, base_url, sb)                              # kasseUser "kasse", aber keine Domain
+    page.wait_for_timeout(300)
+    assert sb.login_emails == []
+    expect(page.locator("#syncBtn")).to_have_attribute("data-state", "warn")
+
+
+def test_auto_login_nicht_wenn_schon_angemeldet(page, base_url, sb):
+    sb.password = "richtig"
+    open_kasse(page, base_url, sb, domain="test.de")
+    page.wait_for_timeout(300)
+    login(page, user="admin", password="admin-pw")
+    page.wait_for_timeout(300)
+    n = len(sb.login_emails)
+    page.click("#lockBtn")
+    enter_pin(page, PIN)
+    page.wait_for_timeout(300)
+    assert len(sb.login_emails) == n, "Admin-Anmeldung darf nicht durch kasse ersetzt werden"
+
+
+# ---------------------------------------------------------------- Reiter Auswertung
+
+def test_admin_hat_reiter_zur_auswertung(page, base_url, sb):
+    open_kasse(page, base_url, sb, domain="test.de")
+    expect(page.locator("#reportTab")).to_be_hidden()
+    login(page, user="admin", password="admin-pw")
+    expect(page.locator("#reportTab")).to_be_visible()
+    # Auswertung öffnet sich ohne zweite Anmeldung
+    page.route("**/auswertung/index.html", lambda r: r.fulfill(
+        content_type="text/html", body=_report_html()))
+    page.click("#reportTab")
+    expect(page.locator("#reportView")).to_be_visible()
+    expect(page.locator("#results")).to_be_visible()
+    expect(page.locator("#subtitle")).to_have_text("admin")
+    assert sb.login_emails.count("admin@test.de") == 1
+
+
+def test_kasse_hat_keinen_reiter(page, base_url, sb):
+    open_kasse(page, base_url, sb)
+    login(page)
+    page.wait_for_timeout(300)
+    expect(page.locator("#reportTab")).to_be_hidden()
+
+
+def _report_html():
+    from conftest import _index_html
+    return _index_html(True, "auswertung/index.html")

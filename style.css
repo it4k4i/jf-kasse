@@ -96,6 +96,8 @@ button {
 .sync-info dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
 #syncDialog .dlg-actions { grid-template-columns: 1fr 1fr; }
 .btn:disabled { opacity: .5; }
+.btn .short { display: none; }
+a.btn { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
 .btn.ghost { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .35); }
 .btn.ghost[aria-pressed="true"] { background: #fff; color: #3a2420; }
 .btn.primary { background: var(--red); border-color: var(--red); color: #fff; }
@@ -339,6 +341,9 @@ dialog h3 { margin: 0 0 .2rem; }
 }
 
 @media (max-width: 400px) {
+  .top-actions .btn .long { display: none; }
+  .top-actions .btn .short { display: inline; }
+  .top-actions .btn { padding: .35rem .55rem; }
   .brand { display: none; }
   .topbar { justify-content: flex-end; }
   .mobile-bar { gap: .5rem; padding-left: .75rem; padding-right: .75rem; }

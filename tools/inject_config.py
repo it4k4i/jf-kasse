@@ -7,6 +7,7 @@ Setzt beim Deploy die Werte aus den GitHub-Secrets in die gebaute Seite ein.
   SUPABASE_URL        optional, z. B. https://abcd1234.supabase.co
   SUPABASE_ANON_KEY   optional, anon- bzw. publishable-Key (NIE den service_role-Key!)
   KASSE_LOGIN_DOMAIN  optional, z. B. feuerwehr-beispiel.de → Login nur mit Benutzername
+  KASSE_USER          optional, Standard "kasse": automatische Anmeldung nach der PIN-Eingabe
 
 Alle Werte werden streng geprüft und als JSON-Strings eingesetzt, damit ein
 Secret niemals JavaScript-Code einschleusen kann.
@@ -59,6 +60,26 @@ def check_domain(domain: str) -> str:
     return d
 
 
+USER_RE = re.compile(r"^[a-z0-9](?:[a-z0-9._-]{0,62}[a-z0-9])?(?:@[a-z0-9.-]+\.[a-z]{2,63})?$")
+
+
+def check_kasse_user(user: str) -> str:
+    u = (user or "").strip().lower()
+    if u and not USER_RE.match(u):
+        raise ConfigError("KASSE_USER muss ein Benutzername (z. B. kasse) oder eine E-Mail sein")
+    return u
+
+
+def password_warnings(pw: str) -> list[str]:
+    """Mit Auto-Login ist das Kassen-Passwort auch das Supabase-Passwort – Hinweis bei schwachen Passwörtern."""
+    out = []
+    if len(pw) < 10:
+        out.append("KASSE_PASSWORD ist kürzer als 10 Zeichen – mit Auto-Login ist es auch das Supabase-Passwort von 'kasse'.")
+    if pw.isdigit():
+        out.append("KASSE_PASSWORD besteht nur aus Ziffern – lässt sich aus dem Hash in der Seite schnell erraten.")
+    return out
+
+
 def _jwt_role(key: str) -> str | None:
     import base64
     parts = key.split(".")
@@ -95,7 +116,13 @@ def inject_items_js(src: str, env: dict, preview: str = "") -> str:
     src = _replace_once(src, r"(password:\s*)\{[^}]*\}", json.dumps(pw), "password")
     src = _replace_once(src, r'(supabaseUrl:\s*)""', json.dumps(url), "supabaseUrl")
     src = _replace_once(src, r'(supabaseAnonKey:\s*)""', json.dumps(key), "supabaseAnonKey")
-    src = _replace_once(src, r'(loginDomain:\s*)""', json.dumps(check_domain(env.get("KASSE_LOGIN_DOMAIN", ""))), "loginDomain")
+    domain = check_domain(env.get("KASSE_LOGIN_DOMAIN", ""))
+    src = _replace_once(src, r'(loginDomain:\s*)""', json.dumps(domain), "loginDomain")
+    kasse_user = check_kasse_user(env.get("KASSE_USER", "kasse"))
+    src = _replace_once(src, r'(kasseUser:\s*)"[^"]*"', json.dumps(kasse_user), "kasseUser")
+    if url and (domain or "@" in kasse_user):
+        for w in password_warnings(env.get("KASSE_PASSWORD", "")):
+            print(f"::warning::{w}", file=sys.stderr)
     if preview:
         if not SLUG_RE.match(preview):
             raise ConfigError("Ungültiger Vorschau-Name")

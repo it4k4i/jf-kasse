@@ -126,3 +126,22 @@ def test_login_domain_wird_eingesetzt():
 def test_ungueltige_login_domain_bricht_ab(domain):
     with pytest.raises(ic.ConfigError, match="KASSE_LOGIN_DOMAIN"):
         ic.inject_items_js(ITEMS, {**GOOD, "KASSE_LOGIN_DOMAIN": domain})
+
+
+def test_kasse_user_standard_und_ungueltig():
+    assert run_js_config(ic.inject_items_js(ITEMS, GOOD))["kasseUser"] == "kasse"
+    assert run_js_config(ic.inject_items_js(ITEMS, {**GOOD, "KASSE_USER": "Theke@Feuerwehr.de"}))["kasseUser"] == "theke@feuerwehr.de"
+    assert run_js_config(ic.inject_items_js(ITEMS, {**GOOD, "KASSE_USER": ""}))["kasseUser"] == ""
+    for bad in ['kasse"; alert(1)//', "a b", "<x>"]:
+        with pytest.raises(ic.ConfigError, match="KASSE_USER"):
+            ic.inject_items_js(ITEMS, {**GOOD, "KASSE_USER": bad})
+
+
+def test_warnung_bei_schwachem_passwort_mit_auto_login(capfd):
+    ic.inject_items_js(ITEMS, {**GOOD, "KASSE_PASSWORD": "112233", "KASSE_LOGIN_DOMAIN": "x.de"})
+    err = capfd.readouterr().err
+    assert "kürzer als 10" in err and "nur aus Ziffern" in err
+    ic.inject_items_js(ITEMS, {**GOOD, "KASSE_PASSWORD": "Gluehwein-am-Stand-7", "KASSE_LOGIN_DOMAIN": "x.de"})
+    assert capfd.readouterr().err == ""
+    ic.inject_items_js(ITEMS, {"KASSE_PASSWORD": "1234"})      # ohne Supabase: kein Auto-Login, keine Warnung
+    assert capfd.readouterr().err == ""

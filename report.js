@@ -18,6 +18,7 @@
   const KEY = typeof C.supabaseAnonKey === "string" && /^[A-Za-z0-9._-]{20,}$/.test(C.supabaseAnonKey)
     ? C.supabaseAnonKey : "";
   const SESSION_KEY = `${Core.storagePrefix(C)}:report-session`;
+  const KASSE_SESSION_KEY = `${Core.storagePrefix(C)}:sb-session`;   // Anmeldung der Kasse
   const LOGIN_DOMAIN = Core.loginDomain(C);
   const THEME_KEY = "jfw-kasse:theme";
 
@@ -69,6 +70,33 @@
     }
   }
 
+  /* Ist in der Kasse (gleicher Browser) ein Admin angemeldet, wird diese
+     Anmeldung übernommen – kein zweites Login nötig. Die Datenbank prüft die
+     Rolle bei jeder Abfrage trotzdem selbst. */
+  async function adoptKasseSession() {
+    let ks;
+    try { ks = JSON.parse(localStorage.getItem(KASSE_SESSION_KEY)); } catch { ks = null; }
+    if (!ks || ks.role !== "admin" || typeof ks.access_token !== "string" || typeof ks.refresh_token !== "string") return false;
+    let { access_token: token, expires_at: exp } = ks;
+    if (!(Number.isFinite(exp) && exp > Date.now() / 1000 + 60)) {
+      let res;
+      try {
+        res = await api("/auth/v1/token?grant_type=refresh_token", { body: { refresh_token: ks.refresh_token } });
+      } catch { return false; }
+      if (!res.ok) return false;
+      const d = await res.json();
+      if (typeof d.access_token !== "string" || typeof d.refresh_token !== "string") return false;
+      exp = Number.isFinite(d.expires_at) ? d.expires_at : Math.floor(Date.now() / 1000) + int(d.expires_in || 3600);
+      token = d.access_token;
+      // Erneuerte Anmeldung zurückschreiben, damit die Kasse angemeldet bleibt
+      try { localStorage.setItem(KASSE_SESSION_KEY, JSON.stringify({ ...ks, access_token: token, refresh_token: d.refresh_token, expires_at: exp })); } catch { /* egal */ }
+    }
+    const email = typeof ks.email === "string" ? ks.email : "";
+    const shown = LOGIN_DOMAIN && email.endsWith(`@${LOGIN_DOMAIN}`) ? email.slice(0, -LOGIN_DOMAIN.length - 1) : email;
+    setSession({ token, exp, email: shown, shared: true });
+    return true;
+  }
+
   async function login(input, password) {
     const email = Core.loginEmail(input, LOGIN_DOMAIN);
     if (!email) throw new Error(LOGIN_DOMAIN ? "Benutzername: nur a–z, 0–9, . - _" : "Bitte gültige E-Mail eingeben");
@@ -89,7 +117,8 @@
   function logout() {
     const s = session;
     setSession(null);
-    if (s) api("/auth/v1/logout", { body: {}, token: s.token }).catch(() => {});
+    // Übernommene Kassen-Anmeldung nicht serverseitig beenden – die Kasse bleibt angemeldet
+    if (s && !s.shared) api("/auth/v1/logout", { body: {}, token: s.token }).catch(() => {});
     showLogin();
   }
 
@@ -156,9 +185,12 @@
     err.textContent = f.ok ? "" : f.error;
     if (!f.ok) return;
     if (!session || session.exp < Date.now() / 1000 + 30) {
+      const shared = session && session.shared;
       setSession(null);
-      showLogin("Anmeldung abgelaufen – bitte neu anmelden");
-      return;
+      if (!(shared && await adoptKasseSession())) {
+        showLogin("Anmeldung abgelaufen – bitte neu anmelden");
+        return;
+      }
     }
     loading = true;
     $("#showBtn").disabled = true;
@@ -498,6 +530,8 @@
     showReport();
     load();
   } else {
-    showLogin();
+    adoptKasseSession().then((ok) => {
+      if (ok) { showReport(); load(); } else showLogin();
+    });
   }
 })();
