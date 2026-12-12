@@ -53,7 +53,7 @@ window.MENU = [
     category: "Liköre & Schnäpse",
     items: [
       { id: "likoer",    name: "Likör / Schnaps", price: 2.0,  pfand: 1, note: "Black Moon · Kaiserbirn · Eierlikör · Koasa Nuss · Zwetschge · Haselnuss" },
-      { id: "brettchen", name: "Brettchen (11er)", price: 20.0, pfand: 0 },
+      { id: "brettchen", name: "Brettchen (11er)", price: 20.0, pfand: 11 },
     ],
   },
 ];
