@@ -3,6 +3,9 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Nur eigene Dateien + Supabase erlaubt. Kein Inline-Code, keine fremden Skripte. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self' https://*.supabase.co; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#3a2420">
   <meta name="robots" content="noindex, nofollow">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -10,15 +13,7 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
-  <script>
-    // Theme vor dem ersten Zeichnen setzen (kein Aufblitzen)
-    (function () {
-      var t = null;
-      try { t = localStorage.getItem("jfw-kasse:theme"); } catch (e) {}
-      if (t !== "light" && t !== "dark") t = (window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches) ? "dark" : "light";
-      document.documentElement.dataset.theme = t;
-    })();
-  </script>
+  <script src="theme.js?v=__BUILD__"></script>
   <link rel="stylesheet" href="style.css?v=__BUILD__">
 </head>
 <body>
@@ -45,15 +40,18 @@
         <span id="subtitle"></span>
       </div>
       <div class="top-actions">
+        <button id="syncBtn" class="btn ghost icon sync" type="button" aria-label="Synchronisierung" hidden>
+          <span class="dot"></span><span id="syncCount" class="sync-count"></span>
+        </button>
         <button id="themeToggle" class="btn ghost icon" type="button" aria-label="Dark Mode umschalten">◐</button>
-        <button id="editToggle" class="btn ghost" aria-pressed="false">Preise ändern</button>
-        <button id="lockBtn" class="btn ghost" aria-label="Sperren">Sperren</button>
+        <button id="editToggle" class="btn ghost" type="button" aria-pressed="false">Preise ändern</button>
+        <button id="lockBtn" class="btn ghost" type="button">Sperren</button>
       </div>
     </header>
 
     <div id="overrideBanner" class="banner warn" hidden>
-      <span>Geänderte Preise aktiv</span>
-      <button id="resetPrices" class="btn small">Alle zurücksetzen</button>
+      <span>Geänderte Preise aktiv (nur auf diesem Gerät)</span>
+      <button id="resetPrices" class="btn small" type="button">Alle zurücksetzen</button>
     </div>
     <div id="editBanner" class="banner edit" hidden>
       Bearbeitungsmodus: Kachel antippen, um den Preis zu ändern.
@@ -82,7 +80,7 @@
           </div>
         </div>
 
-        <button id="done" class="btn primary big">Nächster Kunde</button>
+        <button id="done" class="btn primary big" type="button">Nächster Kunde</button>
       </aside>
     </main>
 
@@ -100,7 +98,7 @@
       <p class="muted">Standardpreis: <span id="priceBase"></span></p>
       <label class="field">
         Neuer Preis in €
-        <input id="priceInput" inputmode="decimal" autocomplete="off" enterkeyhint="done">
+        <input id="priceInput" inputmode="decimal" autocomplete="off" enterkeyhint="done" maxlength="10">
       </label>
       <p id="priceError" class="error" hidden>Bitte einen gültigen Betrag eingeben, z. B. 2,50</p>
       <div class="dlg-actions">
@@ -111,7 +109,46 @@
     </form>
   </dialog>
 
+  <dialog id="syncDialog">
+    <form id="syncForm" method="dialog">
+      <h3>Synchronisierung</h3>
+      <dl class="sync-info">
+        <dt>Status</dt><dd id="syncState"></dd>
+        <dt>Nicht gesendet</dt><dd id="syncPending"></dd>
+        <dt>Zuletzt gesendet</dt><dd id="syncLast"></dd>
+        <dt>Preisliste</dt><dd id="syncMenu"></dd>
+        <dt>Angemeldet</dt><dd id="syncUser"></dd>
+      </dl>
+      <p id="syncError" class="error" hidden></p>
+
+      <label class="field">
+        Gerätename
+        <input id="deviceName" maxlength="40" autocomplete="off">
+      </label>
+
+      <div id="loginBlock">
+        <label class="field">
+          E-Mail
+          <input id="loginEmail" type="email" autocomplete="username" maxlength="200">
+        </label>
+        <label class="field">
+          Passwort
+          <input id="loginPassword" type="password" autocomplete="current-password" maxlength="200">
+        </label>
+      </div>
+
+      <div class="dlg-actions">
+        <button value="close" class="btn">Schließen</button>
+        <button value="sync" class="btn" id="syncNowBtn">Jetzt senden</button>
+        <button value="login" class="btn primary" id="loginBtn">Anmelden</button>
+        <button value="logout" class="btn" id="logoutBtn">Abmelden</button>
+      </div>
+    </form>
+  </dialog>
+
   <script src="items.js?v=__BUILD__"></script>
+  <script src="core.js?v=__BUILD__"></script>
+  <script src="sync.js?v=__BUILD__"></script>
   <script src="app.js?v=__BUILD__"></script>
 </body>
 </html>

@@ -83,6 +83,19 @@ button {
 .btn:active { transform: scale(.97); }
 .btn.small { min-height: 34px; padding: .3rem .7rem; font-size: .9rem; }
 .btn.icon { padding: .4rem .6rem; min-width: 44px; font-size: 1.15rem; line-height: 1; }
+.sync { position: relative; display: inline-flex; align-items: center; justify-content: center; gap: .3rem; }
+.sync .dot { width: 12px; height: 12px; border-radius: 50%; background: #5cc98a; }
+.sync[data-state="warn"] .dot { background: #f0a73a; }
+.sync[data-state="err"] .dot { background: #ff6b5b; }
+.sync[data-state="busy"] .dot { background: #8cc8ff; animation: pulse 1s infinite; }
+.sync-count { font-size: .85rem; font-weight: 700; }
+.sync-count:empty { display: none; }
+@keyframes pulse { 50% { opacity: .3; } }
+.sync-info { display: grid; grid-template-columns: auto 1fr; gap: .3rem .8rem; margin: .8rem 0 0; font-size: .95rem; }
+.sync-info dt { color: var(--muted); }
+.sync-info dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+#syncDialog .dlg-actions { grid-template-columns: 1fr 1fr; }
+.btn:disabled { opacity: .5; }
 .btn.ghost { background: transparent; color: #fff; border-color: rgba(255, 255, 255, .35); }
 .btn.ghost[aria-pressed="true"] { background: #fff; color: #3a2420; }
 .btn.primary { background: var(--red); border-color: var(--red); color: #fff; }
@@ -267,6 +280,20 @@ dialog h3 { margin: 0 0 .2rem; }
 .dlg-actions { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: .5rem; margin-top: 1rem; }
 .dlg-actions .btn { padding: .6rem .4rem; }
 
+/* ---------- Branch-Vorschau ---------- */
+.preview-banner {
+  position: fixed; top: 0; left: 0; right: 0; z-index: 100;
+  height: 26px; line-height: 26px;
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+  padding: 0 .75rem;
+  background: repeating-linear-gradient(-45deg, #f5c400 0 14px, #1a1a1a 14px 28px);
+  color: #fff; font-size: .8rem; font-weight: 800; text-align: center;
+  text-shadow: 0 0 3px #000, 0 0 3px #000;
+}
+.is-preview body { padding-top: 26px; }
+.is-preview .topbar { top: 26px; }
+.is-preview .lock { top: 26px; }
+
 /* ---------- Mobile ---------- */
 .mobile-bar { display: none; }
 
@@ -283,6 +310,7 @@ dialog h3 { margin: 0 0 .2rem; }
   .tile .name { font-size: 1rem; }
   .brand span { display: none; }
   .brand h1 { font-size: .95rem; }
+  .top-actions { gap: .35rem; }
   .top-actions .btn { padding: .4rem .7rem; font-size: .85rem; }
 
   .mobile-bar {
@@ -299,6 +327,8 @@ dialog h3 { margin: 0 0 .2rem; }
 }
 
 @media (max-width: 400px) {
+  .brand { display: none; }
+  .topbar { justify-content: flex-end; }
   .mobile-bar { gap: .5rem; padding-left: .75rem; padding-right: .75rem; }
   .mobile-bar .arrow { display: none; }
   .mobile-bar span { font-size: .85rem; }
