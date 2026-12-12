@@ -32,7 +32,7 @@ jobs:
           touch _site/.nojekyll
 
           # Cache-Version = Commit, damit Geräte Updates sofort bekommen
-          sed -i "s/__BUILD__/${GITHUB_SHA::8}/" _site/sw.js
+          sed -i "s/__BUILD__/${GITHUB_SHA::8}/g" _site/sw.js _site/index.html
 
           # Optional: Passwort aus GitHub-Secret statt aus items.js
           if [ -n "$KASSE_PASSWORD" ]; then
