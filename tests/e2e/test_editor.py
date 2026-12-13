@@ -479,3 +479,15 @@ def test_alte_datenbank_ohne_events_editor_zeigt_hinweis(page, base_url, sb):
     expect(page.locator("#eventDialog")).to_be_hidden()
     page.click("#adminToggle")
     assert tiles(page) == ["gluehwein-rot", "kinderpunsch", "brettchen"]   # Kasse wie bisher
+
+
+@pytest.mark.parametrize("edit", [False, True], ids=["admin", "admin-bearbeiten"])
+def test_event_name_bleibt_auf_dem_handy_lesbar(page, base_url, wm, edit):
+    """Auch mit allen Admin-Knöpfen darf der Event-Name oben links nicht verschwinden
+    (CI hat andere Schriften als lokal – deshalb eine feste Mindestbreite prüfen)."""
+    open_admin(page, base_url, wm, edit=edit)
+    expect(page.locator("#reportTab")).to_be_visible()
+    box = page.locator("#brand").bounding_box()
+    assert box and box["width"] >= 80, box
+    lock = page.locator("#lockBtn").bounding_box()
+    assert lock["x"] + lock["width"] <= page.viewport_size["width"], "Knöpfe ragen aus dem Bildschirm"

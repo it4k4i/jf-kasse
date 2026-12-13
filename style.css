@@ -136,13 +136,14 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 /* ---------- Topbar ---------- */
 .topbar {
   position: sticky; top: 0; z-index: 10;
-  display: flex; align-items: center; justify-content: space-between; gap: 1rem;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem;
   padding: .6rem 1rem;
   background: var(--brown);
   color: #fff;
 }
 .brand {
-  min-width: 0; display: flex; flex-direction: column; align-items: flex-start;
+  /* Event-Name bleibt immer lesbar; reicht der Platz nicht, rutschen die Knöpfe in die nächste Zeile */
+  flex: 1 1 6rem; min-width: 6rem; display: flex; flex-direction: column; align-items: flex-start;
   padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
 }
 .brand h1 { max-width: 100%; margin: 0; font-size: 1.1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -153,7 +154,7 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .event-list button small { opacity: .75; }
 .event-admin { margin-top: 1rem; padding-top: .5rem; border-top: 1px solid var(--line); }
 .event-admin h4 { margin: .3rem 0 0; }
-.top-actions { display: flex; gap: .5rem; flex-shrink: 0; }
+.top-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; margin-left: auto; }
 
 .banner {
   display: flex; align-items: center; justify-content: space-between; gap: .75rem;
