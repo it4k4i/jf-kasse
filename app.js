@@ -480,7 +480,7 @@
     $("#syncCount").textContent = open ? String(open) : "";
 
     $("#syncState").textContent = label;
-    $("#syncPending").textContent = String(s.pending);
+    $("#syncPending").textContent = String(open);
     $("#syncLast").textContent = s.lastSync ? timeFmt.format(s.lastSync) + " Uhr" : "–";
     $("#syncMenu").textContent = s.menuFetchedAt
       ? `aus Supabase, Stand ${timeFmt.format(s.menuFetchedAt)} Uhr`
@@ -529,7 +529,8 @@
       return;
     }
     if (action === "logout") {
-      if (Sync.status().pending && !confirm("Es gibt noch nicht gesendete Verkäufe. Trotzdem abmelden? (Sie bleiben gespeichert)")) {
+      const st = Sync.status();
+      if ((st.pending || st.adminPending) && !confirm("Es gibt noch nicht gesendete Verkäufe oder Änderungen. Trotzdem abmelden? (Sie bleiben gespeichert)")) {
         e.preventDefault();
       } else {
         Sync.logout();

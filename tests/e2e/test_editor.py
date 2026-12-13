@@ -436,3 +436,17 @@ def test_kopfzeile_passt_auf_das_handy(page, base_url, wm):
     assert over <= 0
     box = page.locator("#lockBtn").bounding_box()
     assert box["x"] + box["width"] <= page.viewport_size["width"]
+
+
+def test_abmelden_mit_offenen_aenderungen_fragt_nach(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    wm.offline = True
+    edit_item(page, "kinderpunsch", name="Punsch")
+    page.click("#syncBtn")
+    expect(page.locator("#syncPending")).to_have_text("1")
+    messages = []
+    page.once("dialog", lambda d: (messages.append(d.message), d.dismiss()))
+    page.click("#logoutBtn")
+    expect(page.locator("#logoutBtn")).to_be_visible()                  # noch angemeldet
+    assert "Änderungen" in messages[0]
+    assert len(admin_box(page)) == 1
