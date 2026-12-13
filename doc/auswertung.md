@@ -11,12 +11,15 @@ Anmelden kann sich hier nur der **Admin**. Ist in der Kasse auf demselben Gerät
 
 | Filter | Beispiel |
 |---|---|
+| Event | Alle Events oder nur eines, z. B. nur **Weihnachtsmarkt** ([Events](events.md)) |
 | Schnellwahl | Heute, Gestern, Letzte 7 Tage, Letzte 30 Tage |
 | Ein Tag | Von = Bis = 12.12. |
 | Mehrere Tage | 11.12. – 14.12. |
 | Uhrzeit an Tag X | 12.12., 17:00 – 20:30 |
 | Uhrzeit an jedem Tag | 11.–14.12., jeweils 18:00 – 20:00 |
 | Über Mitternacht | 22:00 – 02:00 |
+
+Der Event-Filter wirkt auf alle Zahlen und Diagramme der Seite. Verkäufe aus älteren App-Versionen haben kein Event: Sie zählen bei „alle Events“ mit, aber bei keinem einzelnen Event.
 
 `00:00 – 00:00` bedeutet ganzer Tag. Die Startzeit zählt mit, die Endzeit nicht (17:00–20:00 = 17:00 bis 19:59). Es gilt die Ortszeit (Berlin).
 
@@ -37,6 +40,7 @@ Anmelden kann sich hier nur der **Admin**. Ist in der Kasse auf demselben Gerät
 - **Artikel:** Stück und Umsatz als Balken und Tabelle, auch als **CSV** für Excel
 - **Uhrzeit:** verkaufte Artikel je Stunde
 - **Tage und Geräte:** Verkäufe und Kasse
+- **Events:** Verkäufe und Kasse je Event, z. B. wenn Weihnachtsmarkt und Kinderpunsch-Stand parallel laufen. Verkäufe ohne Event (ältere App-Versionen) stehen in einer eigenen Zeile
 
 Für eigene Abfragen gibt es zusätzlich im Supabase **SQL Editor**:
 
@@ -44,6 +48,10 @@ Für eigene Abfragen gibt es zusätzlich im Supabase **SQL Editor**:
 select * from kasse_umsatz_pro_artikel;
 select * from kasse_umsatz_pro_stunde;
 select * from kasse_verkaufte_artikel;
+
+-- Umsatz je Event
+select event_id, count(*) as verkaeufe, sum(total_cents) / 100.0 as euro
+from sales group by event_id;
 ```
 
 ---
