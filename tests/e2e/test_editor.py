@@ -167,3 +167,58 @@ def test_xss_im_artikelnamen_ist_nur_text(page, base_url, wm):
     expect(page.locator('#menu .tile[data-id="kinderpunsch"] .name')).to_have_text(XSS[:60])
     assert page.evaluate("window.__xss") is None
     assert page.locator("#menu img").count() == 0
+
+
+def layout_rows(sb, event_id="weihnachtsmarkt"):
+    rows = sorted((x for x in sb.event_items if x["event_id"] == event_id), key=lambda x: x["sort"])
+    return [(x["item_id"], x["category"]) for x in rows]
+
+
+def test_kachel_innerhalb_der_kategorie_verschieben(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    page.click('[data-move="1"][data-id="kinderpunsch"]')
+    assert tiles(page) == ["gluehwein-rot", "kinderpunsch", "brettchen"]
+    page.click('[data-move="-1"][data-id="gluehwein-rot"]')             # ganz vorne: bleibt
+    page.click('[data-move="1"][data-id="kinderpunsch"]')               # letzte in der Kategorie: bleibt
+    assert tiles(page) == ["gluehwein-rot", "kinderpunsch", "brettchen"]
+    until(page, "KasseSync.status().adminPending === 0")
+    assert layout_rows(wm) == [("gluehwein-rot", "Warm"), ("kinderpunsch", "Warm"), ("brettchen", "Schnaps")]
+    page.click("#adminToggle")
+    assert tiles(page) == ["gluehwein-rot", "kinderpunsch", "brettchen"]
+
+
+def test_kategorie_verschieben(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    page.click('[data-cat-move="-1"][data-cat="Schnaps"]')
+    assert categories(page) == ["Schnaps", "Warm"]
+    assert tiles(page) == ["brettchen", "kinderpunsch", "gluehwein-rot"]
+    until(page, "KasseSync.status().adminPending === 0")
+    assert layout_rows(wm)[0] == ("brettchen", "Schnaps")
+
+
+def test_kategorie_wechseln_und_neue_kategorie(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    edit_item(page, "kinderpunsch", category="Schnaps")
+    assert categories(page) == ["Warm", "Schnaps"]
+    assert tiles(page) == ["gluehwein-rot", "brettchen", "kinderpunsch"]
+    edit_item(page, "gluehwein-rot", new_category="Kalt & Lecker")
+    assert categories(page) == ["Schnaps", "Kalt & Lecker"]
+    until(page, "KasseSync.status().adminPending === 0")
+    assert layout_rows(wm) == [("brettchen", "Schnaps"), ("kinderpunsch", "Schnaps"), ("gluehwein-rot", "Kalt & Lecker")]
+
+
+def test_neue_kategorie_braucht_namen(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    edit_item(page, "kinderpunsch", new_category="  ")
+    expect(page.locator("#itemError")).to_contain_text("Kategorie")
+
+
+def test_artikel_aus_event_entfernen(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    page.click('#menu .tile[data-id="brettchen"]')
+    page.click("#itemRemove")
+    expect(page.locator("#itemDialog")).to_be_hidden()
+    assert tiles(page) == ["kinderpunsch", "gluehwein-rot"]
+    until(page, "KasseSync.status().adminPending === 0")
+    assert [i for i, _c in layout_rows(wm)] == ["kinderpunsch", "gluehwein-rot"]
+    assert row(wm, "brettchen").get("active", True) is True       # nur aus dem Event, nicht gelöscht

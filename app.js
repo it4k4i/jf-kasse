@@ -749,8 +749,26 @@
   }
 
   function editorClick(e) {
+    const m = e.target.closest("button[data-move]");
+    if (m) return moveTile(m.dataset.id, Number(m.dataset.move));
+    const c = e.target.closest("button[data-cat-move]");
+    if (c) return changeLayout(Core.moveCategory(currentLayout(), c.dataset.cat, Number(c.dataset.catMove)));
     const t = e.target.closest(".tile");
     if (t) openItemDialog(t.dataset.id);
+  }
+
+  /** Kachel innerhalb ihrer Kategorie um delta Plätze verschieben */
+  function moveTile(id, delta) {
+    const layout = currentLayout();
+    const entry = layout.find((l) => l.item_id === id);
+    if (!entry) return;
+    const index = layout.filter((l) => l.category === entry.category).indexOf(entry) + delta;
+    if (index >= 0) changeLayout(Core.moveItem(layout, id, entry.category, index));
+  }
+
+  /** Nur speichern, wenn sich wirklich etwas geändert hat */
+  function changeLayout(layout) {
+    if (JSON.stringify(layout) !== JSON.stringify(currentLayout())) saveLayout(layout);
   }
 
   /* --- Artikel-Dialog --- */
@@ -826,8 +844,8 @@
     if (itemChanged(catalogItem(item.id), item)) commit("item", { item });
     const layout = currentLayout();
     const entry = layout.find((l) => l.item_id === item.id);
-    if (!entry) saveLayout(Core.addToLayout(layout, item.id, category));
-    else if (entry.category !== category) saveLayout(Core.moveItem(layout, item.id, category, Infinity));
+    if (!entry) changeLayout(Core.addToLayout(layout, item.id, category));
+    else if (entry.category !== category) changeLayout(Core.moveItem(layout, item.id, category, Infinity));
     return null;
   }
 
@@ -843,7 +861,7 @@
   });
 
   function removeItem() {
-    saveLayout(Core.removeFromLayout(currentLayout(), editItem.id));
+    changeLayout(Core.removeFromLayout(currentLayout(), editItem.id));
     return null;
   }
 
