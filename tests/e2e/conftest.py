@@ -154,7 +154,7 @@ class FakeSupabase:
 
         if url.path == "/rest/v1/menu_items" and req.method == "GET":
             cols = ("id", "category", "name", "note", "price_cents", "pfand", "sort")
-            return self._json(route, 200, [{k: r[k] for k in cols} for r in self.rows if r.get("active", True)])
+            return self._json(route, 200, [{k: r[k] for k in cols if k in r} for r in self.rows if r.get("active", True)])
         if url.path in ("/rest/v1/events", "/rest/v1/event_items") and req.method == "GET":
             if self.events_missing:
                 return self._json(route, 404, {"code": "42P01", "message": "relation does not exist"})
@@ -243,6 +243,8 @@ class FakeSupabase:
         for k, typ in spec.items():
             assert isinstance(params[k], typ) and not (typ is int and isinstance(params[k], bool)), (k, params[k])
         if name == "catalog":
+            if self.events_missing:
+                return self._json(route, 404, {"code": "PGRST202", "message": "function not found"})
             return self._json(route, 200, {
                 "items": [{"active": True, **r} for r in self.rows],
                 "events": self.events, "event_items": self.event_items})

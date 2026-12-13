@@ -459,15 +459,16 @@
     btn.hidden = !s.enabled;
     $("#reportTab").hidden = !(s.enabled && s.loggedIn && s.role === "admin");
     if (!s.enabled) return;
+    const open = s.pending + s.adminPending;   // Verkäufe + Admin-Änderungen
     let cls = "ok", label = "Alles gesendet";
     if (!s.loggedIn && autoFailed) { cls = "err"; label = "Automatische Anmeldung fehlgeschlagen – Passwort von „kasse“ in Supabase prüfen"; }
     else if (!s.loggedIn) { cls = "warn"; label = "Gerät nicht angemeldet"; }
     else if (s.syncing) { cls = "busy"; label = "Sende …"; }
-    else if (s.pending && s.lastError) { cls = "err"; label = s.lastError; }
-    else if (s.pending) { cls = "warn"; label = "Warte auf Senden"; }
+    else if (open && s.lastError) { cls = "err"; label = s.lastError; }
+    else if (open) { cls = "warn"; label = "Warte auf Senden"; }
     btn.dataset.state = cls;
     btn.setAttribute("aria-label", `Synchronisierung: ${label}`);
-    $("#syncCount").textContent = s.pending ? String(s.pending) : "";
+    $("#syncCount").textContent = open ? String(open) : "";
 
     $("#syncState").textContent = label;
     $("#syncPending").textContent = String(s.pending);
