@@ -26,6 +26,8 @@
     deviceMax: 40,
     totalMinCents: -1000000,
     totalMaxCents: 10000000,
+    subtitleMax: 80,
+    sortMax: 999999,
   });
 
   const isInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
@@ -85,12 +87,8 @@
     if (!it || typeof it !== "object") return null;
     if (typeof it.id !== "string" || !LIMITS.idPattern.test(it.id)) return null;
     const name = cleanText(it.name, LIMITS.nameMax);
-    if (!name) return null;
-    let note;
-    if (it.note != null && it.note !== "") {
-      note = cleanText(it.note, LIMITS.noteMax);
-      if (note == null) return null;
-    }
+    const note = optionalText(it.note, LIMITS.noteMax);
+    if (!name || note === undefined) return null;
     const cents = toCents(it.price);
     if (!isInt(cents, 0, LIMITS.priceMaxCents)) return null;
     const pfand = it.pfand == null ? 0 : it.pfand;
@@ -113,6 +111,97 @@
       });
     }
     return validateMenu([...cats].map(([category, items]) => ({ category, items })));
+  }
+
+  /* ---------- Events & Katalog ---------- */
+
+  const isObj = (v) => v != null && typeof v === "object" && !Array.isArray(v);
+  const validId = (v) => typeof v === "string" && LIMITS.idPattern.test(v);
+  const validTime = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v));
+
+  /** Optionaler Text: null/leer → null, sonst geprüft; ungültig → undefined */
+  function optionalText(v, max) {
+    if (v == null || v === "") return null;
+    const t = cleanText(v, max);
+    return t == null ? undefined : t;
+  }
+
+  function validateCatalogItem(r) {
+    if (!isObj(r) || !validId(r.id)) return null;
+    const name = cleanText(r.name, LIMITS.nameMax);
+    const note = optionalText(r.note, LIMITS.noteMax);
+    if (!name || note === undefined) return null;
+    if (!isInt(r.price_cents, 0, LIMITS.priceMaxCents)) return null;
+    if (!isInt(r.pfand, 0, LIMITS.pfandPerItemMax)) return null;
+    const out = { id: r.id, name, note, price_cents: r.price_cents, pfand: r.pfand, active: r.active !== false };
+    if (validTime(r.changed_at)) out.changed_at = r.changed_at;
+    return out;
+  }
+
+  function validateEvent(r) {
+    if (!isObj(r) || !validId(r.id)) return null;
+    const name = cleanText(r.name, LIMITS.nameMax);
+    const subtitle = optionalText(r.subtitle, LIMITS.subtitleMax);
+    if (!name || subtitle === undefined) return null;
+    const out = { id: r.id, name, subtitle, active: r.active !== false };
+    if (validTime(r.changed_at)) out.changed_at = r.changed_at;
+    if (validTime(r.layout_changed_at)) out.layout_changed_at = r.layout_changed_at;
+    return out;
+  }
+
+  function validateEventItem(r) {
+    if (!isObj(r) || !validId(r.event_id) || !validId(r.item_id)) return null;
+    const category = cleanText(r.category, LIMITS.categoryMax);
+    if (!category || !isInt(r.sort, 0, LIMITS.sortMax)) return null;
+    return { event_id: r.event_id, item_id: r.item_id, category, sort: r.sort };
+  }
+
+  /** Gültige Einträge, je Schlüssel nur der erste */
+  function uniqueValid(rows, validate, key) {
+    const seen = new Set();
+    const out = [];
+    for (const r of rows) {
+      const v = validate(r);
+      if (!v || seen.has(key(v))) continue;
+      seen.add(key(v));
+      out.push(v);
+    }
+    return out;
+  }
+
+  /**
+   * Prüft den lokalen Katalog (Artikel, Events, Zuordnungen aus Supabase oder
+   * Speicher). Zuordnungen zu unbekannten Events/Artikeln werden verworfen.
+   */
+  function validateCatalog(c) {
+    if (!isObj(c) || !Array.isArray(c.items) || !Array.isArray(c.events) || !Array.isArray(c.eventItems)) return null;
+    const items = uniqueValid(c.items, validateCatalogItem, (i) => i.id);
+    const events = uniqueValid(c.events, validateEvent, (e) => e.id);
+    const itemIds = new Set(items.map((i) => i.id));
+    const eventIds = new Set(events.map((e) => e.id));
+    const eventItems = uniqueValid(c.eventItems, validateEventItem, (x) => `${x.event_id}/${x.item_id}`)
+      .filter((x) => eventIds.has(x.event_id) && itemIds.has(x.item_id));
+    return { items, events, eventItems };
+  }
+
+  function activeEvents(catalog) {
+    return catalog.events.filter((e) => e.active);
+  }
+
+  /** Menü (wie validateMenu) eines aktiven Events in dessen Anordnung, oder null */
+  function menuForEvent(catalog, eventId) {
+    if (!catalog.events.some((e) => e.id === eventId && e.active)) return null;
+    const items = new Map(catalog.items.filter((i) => i.active).map((i) => [i.id, i]));
+    const entries = catalog.eventItems
+      .filter((x) => x.event_id === eventId && items.has(x.item_id))
+      .sort((a, b) => a.sort - b.sort || items.get(a.item_id).name.localeCompare(items.get(b.item_id).name));
+    const cats = new Map();
+    for (const x of entries) {
+      const it = items.get(x.item_id);
+      if (!cats.has(x.category)) cats.set(x.category, []);
+      cats.get(x.category).push({ id: it.id, name: it.name, note: it.note, price: it.price_cents / 100, pfand: it.pfand });
+    }
+    return validateMenu([...cats].map(([category, list]) => ({ category, items: list })));
   }
 
   function validatePfandCents(v) {
@@ -372,6 +461,7 @@
   return {
     previewName, storagePrefix, loginDomain, sanitizeUsername, loginEmail, sanitizeDecimal, sanitizeDigits, parseGiven, centsToInput, validDate, reportParams, autoBucket, inWindow, timelineBuckets, isoDate, csvField,
     LIMITS, cleanText, toCents, parseEuro, validateMenu, menuFromRows, validatePfandCents,
+    validateCatalog, activeEvents, menuForEvent,
     cleanDeviceName, computeTotals, uuid, buildSale, validateSale, validSupabaseUrl,
   };
 });
