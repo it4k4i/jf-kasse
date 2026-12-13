@@ -437,7 +437,6 @@
 
   $("#editToggle").addEventListener("click", () => {
     editMode = !editMode;
-    if (editMode && adminMode) setAdminMode(false);   // nicht beides gleichzeitig
     $("#editToggle").setAttribute("aria-pressed", String(editMode));
     $("#editToggle .long").textContent = editMode ? "Fertig" : "Preise ändern";
     $("#editToggle .short").textContent = editMode ? "Fertig" : "Preise";
@@ -699,6 +698,8 @@
     adminMode = on;
     if (on && editMode) $("#editToggle").click();   // nicht beides gleichzeitig
     $("#adminToggle").setAttribute("aria-pressed", String(on));   // Handy: ✎ bleibt, gedrückt = hell
+    // Im Editor nicht gebraucht – so bleibt auf dem Handy Platz für den Eventnamen
+    $("#checkToggle").hidden = $("#editToggle").hidden = on;
     $("#adminToggle .long").textContent = on ? "Fertig" : "Bearbeiten";
     if (on) refreshMenu();   // als Admin: auch Ausgeblendetes laden
     renderMenu();

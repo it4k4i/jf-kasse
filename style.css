@@ -348,6 +348,8 @@ dialog h3 { margin: 0 0 .2rem; }
 }
 #itemDialog .field input, #eventEditDialog .field input { font-size: 1.1rem; }
 .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.field-row .field { min-width: 0; }
+.field-row input { width: 100%; min-width: 0; box-sizing: border-box; }
 .check { display: flex; align-items: center; gap: .5rem; margin-top: .8rem; font-weight: 600; min-height: 44px; }
 .check input { width: 22px; height: 22px; }
 .error { color: var(--price); font-size: .9rem; margin: .4rem 0 0; }

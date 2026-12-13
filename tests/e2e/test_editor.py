@@ -425,8 +425,10 @@ def test_preise_aendern_und_bearbeiten_schliessen_sich_aus(page, base_url, wm):
     page.click("#adminToggle")
     expect(page.locator("#editToggle")).to_have_attribute("aria-pressed", "false")
     expect(page.locator("#editBanner")).to_be_hidden()
+    expect(page.locator("#editToggle")).to_be_hidden()                  # im Editor gar nicht wählbar
+    page.click("#adminToggle")
     page.click("#editToggle")
-    expect(page.locator("#adminToggle")).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#editBanner")).to_be_visible()
     expect(page.locator("#adminBanner")).to_be_hidden()
 
 
@@ -450,3 +452,17 @@ def test_abmelden_mit_offenen_aenderungen_fragt_nach(page, base_url, wm):
     expect(page.locator("#logoutBtn")).to_be_visible()                  # noch angemeldet
     assert "Änderungen" in messages[0]
     assert len(admin_box(page)) == 1
+
+
+def test_dialog_und_titel_passen_auf_das_handy(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    expect(page.locator("#checkToggle")).to_be_hidden()                 # im Editor nicht gebraucht
+    expect(page.locator("#editToggle")).to_be_hidden()
+    assert page.locator("#title").bounding_box()["width"] >= 60          # Eventname bleibt lesbar
+    page.click('#menu .tile[data-id="kinderpunsch"]')
+    dlg = page.locator("#itemDialog").bounding_box()
+    pfand = page.locator("#itemPfand").bounding_box()
+    assert pfand["x"] + pfand["width"] <= dlg["x"] + dlg["width"]
+    page.click("#itemDialog button[value=cancel]")
+    page.click("#adminToggle")
+    expect(page.locator("#checkToggle")).to_be_visible()
