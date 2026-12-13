@@ -31,6 +31,7 @@
   });
 
   const isInt = (v, min, max) => Number.isInteger(v) && v >= min && v <= max;
+  const hasOwn = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
   // Steuerzeichen (inkl. Zeilenumbrüche, Bidi-Overrides) entfernen, trimmen
   // eslint-disable-next-line no-control-regex
@@ -243,7 +244,7 @@
   const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
   /** Verkauf erstellen, der in die Tabelle sales passt */
-  function buildSale({ cart, returns, itemsById, priceOf, pfandCents, device, now = new Date() }) {
+  function buildSale({ cart, returns, itemsById, priceOf, pfandCents, device, eventId, now = new Date() }) {
     const t = computeTotals(cart, returns, itemsById, priceOf, pfandCents);
     const items = [];
     for (const [id, qty] of cart) {
@@ -251,7 +252,7 @@
       if (!it) continue;
       items.push({ item_id: id, name: it.name, qty, price_cents: priceOf(id) });
     }
-    return {
+    const sale = {
       id: uuid(),
       sold_at: now.toISOString(),
       device: cleanDeviceName(device) || "Kasse",
@@ -261,17 +262,22 @@
       pfand_cents: pfandCents,
       total_cents: t.total,
     };
+    if (validId(eventId)) sale.event_id = eventId;
+    return sale;
   }
 
   const SALE_KEYS = ["id", "sold_at", "device", "items", "pfand_count", "returns_count", "pfand_cents", "total_cents"];
   const LINE_KEYS = ["item_id", "name", "qty", "price_cents"];
   const sameKeys = (obj, keys) =>
     obj && typeof obj === "object" && !Array.isArray(obj) &&
-    Object.keys(obj).length === keys.length && keys.every((k) => Object.prototype.hasOwnProperty.call(obj, k));
+    Object.keys(obj).length === keys.length && keys.every((k) => hasOwn(obj, k));
 
   /** Prüft einen Verkauf (z. B. aus der lokalen Warteschlange) vor dem Senden */
   function validateSale(s) {
-    if (!sameKeys(s, SALE_KEYS)) return false;
+    // event_id ist optional: ältere Verkäufe in der Warteschlange haben keins
+    const withEvent = isObj(s) && hasOwn(s, "event_id");
+    if (!sameKeys(s, withEvent ? [...SALE_KEYS, "event_id"] : SALE_KEYS)) return false;
+    if (withEvent && !validId(s.event_id)) return false;
     if (typeof s.id !== "string" || !UUID_RE.test(s.id)) return false;
     if (typeof s.sold_at !== "string" || Number.isNaN(Date.parse(s.sold_at))) return false;
     if (cleanDeviceName(s.device) !== s.device) return false;

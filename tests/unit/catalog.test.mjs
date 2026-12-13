@@ -84,3 +84,32 @@ test("menuForEvent: unbekanntes, inaktives oder leeres Event → null", () => {
   assert.equal(Core.menuForEvent(c, "alt"), null);
   assert.equal(Core.menuForEvent({ ...c, eventItems: [] }, "sommerfest"), null);
 });
+
+/* ---------------- Verkauf mit Event ---------------- */
+
+const saleArgs = (over = {}) => ({
+  cart: new Map([["gluehwein", 1]]), returns: 0, pfandCents: 100, device: "Tablet 1",
+  itemsById: new Map([["gluehwein", { name: "Glühwein", pfand: 1 }]]), priceOf: () => 250, ...over,
+});
+
+test("buildSale: trägt das Event, an dem verkauft wurde", () => {
+  const sale = Core.buildSale(saleArgs({ eventId: "sommerfest" }));
+  assert.equal(sale.event_id, "sommerfest");
+  assert.ok(Core.validateSale(sale));
+});
+
+test("buildSale: ohne (gültiges) Event kein event_id-Feld", () => {
+  assert.equal("event_id" in Core.buildSale(saleArgs()), false);
+  assert.equal("event_id" in Core.buildSale(saleArgs({ eventId: "x'; drop" })), false);
+});
+
+test("validateSale: alter Verkauf ohne Event aus der Warteschlange bleibt gültig", () => {
+  assert.ok(Core.validateSale(Core.buildSale(saleArgs())));
+});
+
+test("validateSale: manipuliertes Event wird abgelehnt", () => {
+  const sale = Core.buildSale(saleArgs({ eventId: "sommerfest" }));
+  for (const bad of ["", "A", "x'; drop table sales;--", "a".repeat(41), 7, null, {}]) {
+    assert.equal(Core.validateSale({ ...sale, event_id: bad }), false, JSON.stringify(bad));
+  }
+});
