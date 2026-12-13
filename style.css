@@ -151,6 +151,8 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .event-list { display: grid; gap: .5rem; margin-top: .75rem; }
 .event-list button { display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
 .event-list button small { opacity: .75; }
+.event-admin { margin-top: 1rem; padding-top: .5rem; border-top: 1px solid var(--line); }
+.event-admin h4 { margin: .3rem 0 0; }
 .top-actions { display: flex; gap: .5rem; flex-shrink: 0; }
 
 .banner {
@@ -211,6 +213,24 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .tile.return .price { color: var(--green); }
 .tile.return .badge { background: var(--green); }
 .editing .tile { border-style: dashed; border-color: var(--edit-line); }
+
+/* ---------- Editor (Admin) ---------- */
+.admin-banner { flex-wrap: wrap; }
+.admin-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+.admin-banner .error { flex-basis: 100%; margin: 0; }
+.tile-wrap { display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
+.tile-wrap .tile { border-style: dashed; border-color: var(--edit-line); }
+.tile-wrap.hidden-item .tile { opacity: .55; }
+.moves { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; }
+.move {
+  min-height: 40px; min-width: 40px;
+  border: 1px solid var(--line); border-radius: 10px;
+  background: var(--card); font-size: 1rem;
+}
+.move:active { background: var(--soft-active); }
+.cat h2 { display: flex; align-items: center; gap: .4rem; }
+.cat h2 .cat-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.cat h2 .move { min-height: 36px; text-transform: none; }
 
 /* ---------- Cart ---------- */
 .cart {
@@ -321,9 +341,23 @@ dialog h3 { margin: 0 0 .2rem; }
   background: var(--bg); color: var(--text);
 }
 .field input:focus { outline: none; border-color: var(--red); }
+.field select {
+  font: inherit; font-size: 1.1rem; padding: .5rem .6rem;
+  border: 2px solid var(--line); border-radius: 10px;
+  background: var(--bg); color: var(--text);
+}
+#itemDialog .field input, #eventEditDialog .field input { font-size: 1.1rem; }
+.field-row { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.field-row .field { min-width: 0; }
+.field-row input { width: 100%; min-width: 0; box-sizing: border-box; }
+.check { display: flex; align-items: center; gap: .5rem; margin-top: .8rem; font-weight: 600; min-height: 44px; }
+.check input { width: 22px; height: 22px; }
 .error { color: var(--price); font-size: .9rem; margin: .4rem 0 0; }
 .dlg-actions { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: .5rem; margin-top: 1rem; }
 .dlg-actions .btn { padding: .6rem .4rem; }
+.dlg-actions.single { grid-template-columns: 1fr; }
+.dlg-actions.two { grid-template-columns: 1fr 1fr; }
+#pickList { max-height: 55vh; overflow-y: auto; }
 
 /* ---------- Branch-Vorschau ---------- */
 .preview-banner {

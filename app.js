@@ -88,6 +88,7 @@
   // ready: Map(id → Anzahl schon fertig) – nur Anzeige, wird nicht gespeichert
   const state = { cart: new Map(), returns: 0, given: 0, ready: new Map() };
   let editMode = false;
+  let adminMode = false;   // Editor für Admins (Artikel, Events, Anordnung)
   let checkMode = storage.get(CHECK_KEY) === true;
 
   const totals = () => Core.computeTotals(state.cart, state.returns, items, priceOf, pfandPrice());
@@ -112,6 +113,8 @@
   function renderMenu() {
     const root = $("#menu");
     root.classList.toggle("editing", editMode);
+    $("#adminBanner").hidden = !adminMode;
+    if (adminMode) return renderEditor(root);
     const frag = document.createDocumentFragment();
 
     for (const cat of menu) {
@@ -358,6 +361,7 @@
   /* ---------------- Bedienung ---------------- */
 
   $("#menu").addEventListener("click", (e) => {
+    if (adminMode) return editorClick(e);
     const t = e.target.closest(".tile");
     if (!t) return;
     if (editMode) openPriceDialog(t.dataset.id);
@@ -457,20 +461,25 @@
   function renderSync(s) {
     const btn = $("#syncBtn");
     btn.hidden = !s.enabled;
-    $("#reportTab").hidden = !(s.enabled && s.loggedIn && s.role === "admin");
+    const admin = s.enabled && s.loggedIn && s.role === "admin";
+    $("#reportTab").hidden = !admin;
+    $("#adminToggle").hidden = !admin;
+    if (!admin && adminMode) setAdminMode(false);
+    if (adminMode) showAdminError(s.lastError);
     if (!s.enabled) return;
+    const open = s.pending + s.adminPending;   // Verkäufe + Admin-Änderungen
     let cls = "ok", label = "Alles gesendet";
     if (!s.loggedIn && autoFailed) { cls = "err"; label = "Automatische Anmeldung fehlgeschlagen – Passwort von „kasse“ in Supabase prüfen"; }
     else if (!s.loggedIn) { cls = "warn"; label = "Gerät nicht angemeldet"; }
     else if (s.syncing) { cls = "busy"; label = "Sende …"; }
-    else if (s.pending && s.lastError) { cls = "err"; label = s.lastError; }
-    else if (s.pending) { cls = "warn"; label = "Warte auf Senden"; }
+    else if (open && s.lastError) { cls = "err"; label = s.lastError; }
+    else if (open) { cls = "warn"; label = "Warte auf Senden"; }
     btn.dataset.state = cls;
     btn.setAttribute("aria-label", `Synchronisierung: ${label}`);
-    $("#syncCount").textContent = s.pending ? String(s.pending) : "";
+    $("#syncCount").textContent = open ? String(open) : "";
 
     $("#syncState").textContent = label;
-    $("#syncPending").textContent = String(s.pending);
+    $("#syncPending").textContent = String(open);
     $("#syncLast").textContent = s.lastSync ? timeFmt.format(s.lastSync) + " Uhr" : "–";
     $("#syncMenu").textContent = s.menuFetchedAt
       ? `aus Supabase, Stand ${timeFmt.format(s.menuFetchedAt)} Uhr`
@@ -519,7 +528,8 @@
       return;
     }
     if (action === "logout") {
-      if (Sync.status().pending && !confirm("Es gibt noch nicht gesendete Verkäufe. Trotzdem abmelden? (Sie bleiben gespeichert)")) {
+      const st = Sync.status();
+      if ((st.pending || st.adminPending) && !confirm("Es gibt noch nicht gesendete Verkäufe oder Änderungen. Trotzdem abmelden? (Sie bleiben gespeichert)")) {
         e.preventDefault();
       } else {
         Sync.logout();
@@ -585,7 +595,9 @@
 
   async function refreshMenu() {
     const data = await Sync.fetchMenu();
-    if (data && applyData(data)) render();
+    if (!data || !applyData(data)) return;
+    render();
+    if (pickDlg.open) renderPickList();   // Admin-Katalog kam gerade erst an
   }
 
   /* ---------------- Events ---------------- */
@@ -604,7 +616,7 @@
 
   /** Daten aus Supabase/Speicher übernehmen. false = nichts Brauchbares dabei */
   function applyData(data) {
-    catalog = data.catalog && Core.activeEvents(data.catalog).length ? data.catalog : null;
+    catalog = data.catalog || null;   // auch ohne aktive Events (für den Editor)
     const events = eventChoices();
     if (!events.length) {
       currentEvent = null;
@@ -632,31 +644,389 @@
   /** Auswahl zeigen – erst wenn die Kasse entsperrt ist (sonst verdeckt sie die PIN) */
   function askEvent() {
     if ($("#app").hidden || eventDlg.open) return;
-    const list = eventChoices().map((ev) => {
-      const b = el("button", "btn");
-      b.value = ev.id;
-      b.dataset.event = ev.id;
-      b.append(el("strong", null, ev.name));
-      if (ev.subtitle) b.append(el("small", null, ev.subtitle));
-      return b;
-    });
-    $("#eventList").replaceChildren(...list);
+    renderEventLists();
     eventDlg.showModal();
+  }
+
+  function eventButton(ev, attr, extra) {
+    const b = el("button", "btn");
+    b.type = "button";
+    b.dataset[attr] = ev.id;
+    b.append(el("strong", null, ev.name));
+    const sub = [ev.subtitle, extra].filter(Boolean).join(" · ");
+    if (sub) b.append(el("small", null, sub));
+    return b;
+  }
+
+  function renderEventLists() {
+    $("#eventList").replaceChildren(...eventChoices().map((ev) => eventButton(ev, "event")));
+    $("#eventAdmin").hidden = !isAdmin();
+    if (!isAdmin()) return;
+    const all = catalog ? catalog.events : [];
+    $("#eventAdminList").replaceChildren(...all.map((ev) => eventButton(ev, "editEvent", `✎ bearbeiten${ev.active ? "" : " · inaktiv"}`)));
   }
 
   $("#eventList").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-event]");
     const ev = b && eventChoices().find((x) => x.id === b.dataset.event);
     if (!ev) return;
+    eventDlg.close();
     clearSale();
     selectEvent(ev);
     render();
   });
 
   // Ohne gewähltes Event lässt sich die Auswahl nicht wegklicken
-  eventDlg.addEventListener("cancel", (e) => { if (!currentEvent) e.preventDefault(); });
+  eventDlg.addEventListener("cancel", (e) => { if (!currentEvent && eventChoices().length) e.preventDefault(); });
 
-  $("#brand").addEventListener("click", () => { if (eventChoices().length > 1) askEvent(); });
+  // Admin darf immer öffnen – auch bei nur einem Event, um ein neues anzulegen
+  $("#brand").addEventListener("click", () => { if (eventChoices().length > 1 || (isAdmin() && catalog)) askEvent(); });
+
+  /* ---------------- Editor (nur Admin) ----------------
+   * Jede Änderung wird zu einer Admin-Änderung (Core.adminOp), sofort lokal
+   * angewendet und über KasseSync gesendet – auch offline.
+   */
+
+  const isAdmin = () => {
+    const s = Sync.status();
+    return s.enabled && s.loggedIn && s.role === "admin";
+  };
+  const itemDlg = $("#itemDialog");
+  let editItem = null;   // { id, isNew }
+
+  function setAdminMode(on) {
+    adminMode = on;
+    if (on && editMode) $("#editToggle").click();   // nicht beides gleichzeitig
+    $("#adminToggle").setAttribute("aria-pressed", String(on));   // Handy: ✎ bleibt, gedrückt = hell
+    // Im Editor nicht gebraucht – so bleibt auf dem Handy Platz für den Eventnamen
+    $("#checkToggle").hidden = $("#editToggle").hidden = on;
+    $("#adminToggle .long").textContent = on ? "Fertig" : "Bearbeiten";
+    if (on) refreshMenu();   // als Admin: auch Ausgeblendetes laden
+    renderMenu();
+  }
+
+  $("#adminToggle").addEventListener("click", () => setAdminMode(!adminMode));
+
+  const catalogItem = (id) => catalog && catalog.items.find((i) => i.id === id);
+  const currentLayout = () => (catalog && currentEvent ? Core.layoutOf(catalog, currentEvent.id) : []);
+
+  function moveButton(label, attrs, aria) {
+    const b = el("button", "move", label);
+    b.type = "button";
+    Object.assign(b.dataset, attrs);
+    b.setAttribute("aria-label", aria);
+    return b;
+  }
+
+  function editorTile(entry) {
+    const it = catalogItem(entry.item_id);
+    const wrap = el("div", `tile-wrap${it.active ? "" : " hidden-item"}`);
+    const t = tile(it.id, {
+      name: it.name,
+      note: it.active ? it.note : "ausgeblendet",
+      price: money(it.price_cents),
+      sub: it.pfand ? `${it.pfand} × Pfand` : null,
+    });
+    const moves = el("div", "moves");
+    moves.append(
+      moveButton("◀", { move: "-1", id: it.id }, `${it.name} nach vorne`),
+      moveButton("▶", { move: "1", id: it.id }, `${it.name} nach hinten`));
+    wrap.append(t, moves);
+    return wrap;
+  }
+
+  function editorHeading(category) {
+    const h = el("h2");
+    h.append(el("span", "cat-name", category),
+      moveButton("▲", { catMove: "-1", cat: category }, `Kategorie ${category} nach oben`),
+      moveButton("▼", { catMove: "1", cat: category }, `Kategorie ${category} nach unten`));
+    return h;
+  }
+
+  function renderEditor(root) {
+    const frag = document.createDocumentFragment();
+    if (!catalog) frag.append(el("p", "muted", "Die Datenbank kennt noch keine Events – bitte supabase/schema.sql in Supabase ausführen."));
+    else if (!currentEvent) frag.append(el("p", "muted", "Kein Event gewählt – über „Events“ eins wählen oder anlegen."));
+    const layout = currentLayout().filter((l) => catalogItem(l.item_id));
+    for (const [category, list] of groupLayout(layout)) {
+      const sec = el("section", "cat");
+      const grid = el("div", "grid");
+      for (const entry of list) grid.append(editorTile(entry));
+      sec.append(editorHeading(category), grid);
+      frag.append(sec);
+    }
+    root.replaceChildren(frag);
+    $("#newItemBtn").hidden = $("#pickItemBtn").hidden = !currentEvent;
+    $("#eventsBtn").hidden = !catalog;   // ältere Datenbank: nichts zu bearbeiten
+    $("#overrideBanner").hidden = true;
+    $("#editBanner").hidden = true;
+  }
+
+  function groupLayout(layout) {
+    const cats = new Map();
+    for (const l of layout) {
+      if (!cats.has(l.category)) cats.set(l.category, []);
+      cats.get(l.category).push(l);
+    }
+    return cats;
+  }
+
+  function editorClick(e) {
+    const m = e.target.closest("button[data-move]");
+    if (m) return moveTile(m.dataset.id, Number(m.dataset.move));
+    const c = e.target.closest("button[data-cat-move]");
+    if (c) return changeLayout(Core.moveCategory(currentLayout(), c.dataset.cat, Number(c.dataset.catMove)));
+    const t = e.target.closest(".tile");
+    if (t) openItemDialog(t.dataset.id);
+  }
+
+  /** Kachel innerhalb ihrer Kategorie um delta Plätze verschieben */
+  function moveTile(id, delta) {
+    const layout = currentLayout();
+    const entry = layout.find((l) => l.item_id === id);
+    if (!entry) return;
+    const index = layout.filter((l) => l.category === entry.category).indexOf(entry) + delta;
+    if (index >= 0) changeLayout(Core.moveItem(layout, id, entry.category, index));
+  }
+
+  /** Nur speichern, wenn sich wirklich etwas geändert hat */
+  function changeLayout(layout) {
+    if (JSON.stringify(layout) !== JSON.stringify(currentLayout())) saveLayout(layout);
+  }
+
+  /* --- Artikel-Dialog --- */
+
+  function fillCategories(selected) {
+    const cats = [...groupLayout(currentLayout()).keys()];
+    const opts = cats.map((c) => { const o = el("option", null, c); o.value = c; return o; });
+    const add = el("option", null, "+ Neue Kategorie …");
+    add.value = "";
+    $("#itemCategory").replaceChildren(...opts, add);
+    $("#itemCategory").value = cats.includes(selected) ? selected : cats.length ? cats[0] : "";
+    $("#itemNewCat").value = "";
+    toggleNewCategory();
+  }
+
+  function toggleNewCategory() {
+    $("#itemNewCatField").hidden = $("#itemCategory").value !== "";
+  }
+
+  function openItemDialog(id) {
+    const it = id ? catalogItem(id) : null;
+    if (id && !it) return;
+    const entry = it && currentLayout().find((l) => l.item_id === it.id);
+    editItem = { id: it ? it.id : null };
+    $("#itemTitle").textContent = it ? it.name : "Neuer Artikel";
+    $("#itemName").value = it ? it.name : "";
+    $("#itemNote").value = it && it.note ? it.note : "";
+    $("#itemPrice").value = it ? (it.price_cents / 100).toFixed(2).replace(".", ",") : "";
+    $("#itemPfand").value = String(it ? it.pfand : 0);
+    $("#itemActive").checked = it ? it.active : true;
+    fillCategories(entry && entry.category);
+    $("#itemRemove").hidden = !entry;
+    $("#itemError").hidden = true;
+    itemDlg.showModal();
+  }
+
+  $("#itemCategory").addEventListener("change", toggleNewCategory);
+  $("#newItemBtn").addEventListener("click", () => openItemDialog(null));
+
+  /* --- Vorhandenen Artikel ins Event holen --- */
+
+  const pickDlg = $("#pickDialog");
+
+  function renderPickList() {
+    const inEvent = new Set(currentLayout().map((l) => l.item_id));
+    const list = catalog.items
+      .filter((it) => !inEvent.has(it.id))
+      .sort((a, b) => a.name.localeCompare(b.name, "de"))
+      .map((it) => {
+        const b = el("button", "btn");
+        b.type = "button";
+        b.dataset.pick = it.id;
+        b.append(el("strong", null, it.name), el("small", null, `${money(it.price_cents)}${it.active ? "" : " · ausgeblendet"}`));
+        return b;
+      });
+    if (!list.length) list.push(el("p", "muted", "Alle Artikel sind schon in diesem Event."));
+    $("#pickList").replaceChildren(...list);
+  }
+
+  $("#pickItemBtn").addEventListener("click", () => {
+    renderPickList();
+    pickDlg.showModal();
+  });
+
+  $("#pickList").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pick]");
+    if (!b) return;
+    pickDlg.close();
+    openItemDialog(b.dataset.pick);
+  });
+  $("#itemPrice").addEventListener("input", (e) => {
+    const clean = Core.sanitizeDecimal(e.target.value);
+    if (clean !== e.target.value) e.target.value = clean;
+  });
+  $("#itemPfand").addEventListener("input", (e) => {
+    const clean = Core.sanitizeDigits(e.target.value, 2);
+    if (clean !== e.target.value) e.target.value = clean;
+  });
+
+  /** Eingaben prüfen → { item, category } oder { error } */
+  function readItemForm() {
+    const L = Core.LIMITS;
+    const name = Core.cleanText($("#itemName").value, L.nameMax);
+    if (!name) return { error: `Name: 1–${L.nameMax} Zeichen` };
+    const note = Core.cleanText($("#itemNote").value, L.noteMax, { allowEmpty: true });
+    if (note == null) return { error: `Hinweis: höchstens ${L.noteMax} Zeichen` };
+    const price = Core.parseEuro($("#itemPrice").value);
+    if (price == null) return { error: "Preis: gültigen Betrag eingeben, z. B. 2,50" };
+    const pfandText = $("#itemPfand").value.trim();
+    const pfand = /^\d{1,2}$/.test(pfandText) ? Number(pfandText) : NaN;
+    if (!(pfand >= 0 && pfand <= L.pfandPerItemMax)) return { error: `Pfand: 0–${L.pfandPerItemMax} Stück` };
+    const picked = $("#itemCategory").value;
+    const category = Core.cleanText(picked || $("#itemNewCat").value, L.categoryMax);
+    if (!category) return { error: `Kategorie: 1–${L.categoryMax} Zeichen` };
+    const id = editItem.id || Core.slugify(name, catalog.items.map((i) => i.id));
+    const item = { id, name, note: note || null, price_cents: price, pfand, active: $("#itemActive").checked };
+    return { item, category };
+  }
+
+  const ITEM_FIELDS = ["name", "note", "price_cents", "pfand", "active"];
+  const itemChanged = (old, item) => !old || ITEM_FIELDS.some((k) => old[k] !== item[k]);
+
+  function saveItem() {
+    const { item, category, error } = readItemForm();
+    if (error) return error;
+    if (itemChanged(catalogItem(item.id), item)) commit("item", { item });
+    const layout = currentLayout();
+    const entry = layout.find((l) => l.item_id === item.id);
+    if (!entry) changeLayout(Core.addToLayout(layout, item.id, category));
+    else if (entry.category !== category) changeLayout(Core.moveItem(layout, item.id, category, Infinity));
+    return null;
+  }
+
+  $("#itemForm").addEventListener("submit", (e) => {
+    const action = e.submitter ? e.submitter.value : "save";
+    if (action === "cancel") return;
+    const error = action === "remove" ? removeItem() : saveItem();
+    if (error) {
+      e.preventDefault();
+      $("#itemError").textContent = error;
+      $("#itemError").hidden = false;
+    }
+  });
+
+  function removeItem() {
+    changeLayout(Core.removeFromLayout(currentLayout(), editItem.id));
+    return null;
+  }
+
+  /* --- Events verwalten --- */
+
+  const eventEditDlg = $("#eventEditDialog");
+  let editEventId = null;   // null = neues Event
+
+  $("#eventsBtn").addEventListener("click", askEvent);
+  $("#newEventBtn").addEventListener("click", () => openEventEdit(null));
+  $("#eventAdminList").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-edit-event]");
+    if (b) openEventEdit(b.dataset.editEvent);
+  });
+
+  function openEventEdit(id) {
+    const ev = id && catalog ? catalog.events.find((x) => x.id === id) : null;
+    if (id && !ev) return;
+    editEventId = ev ? ev.id : null;
+    $("#eventEditTitle").textContent = ev ? "Event bearbeiten" : "Neues Event";
+    $("#eventName").value = ev ? ev.name : "";
+    $("#eventSubtitle").value = ev && ev.subtitle ? ev.subtitle : "";
+    $("#eventActive").checked = ev ? ev.active : true;
+    $("#eventCopyField").hidden = Boolean(ev);
+    $("#eventCopy").checked = !ev;
+    $("#eventCopyLabel").textContent = currentEvent
+      ? `Anordnung von „${currentEvent.name}“ übernehmen`
+      : "Bisherige Preisliste als Anordnung übernehmen";
+    $("#eventError").hidden = true;
+    eventEditDlg.showModal();
+  }
+
+  /** Eingaben prüfen → { event } oder { error } */
+  function readEventForm() {
+    const L = Core.LIMITS;
+    const name = Core.cleanText($("#eventName").value, L.nameMax);
+    if (!name) return { error: `Name: 1–${L.nameMax} Zeichen` };
+    const subtitle = Core.cleanText($("#eventSubtitle").value, L.subtitleMax, { allowEmpty: true });
+    if (subtitle == null) return { error: `Untertitel: höchstens ${L.subtitleMax} Zeichen` };
+    const id = editEventId || Core.slugify(name, catalog ? catalog.events.map((e) => e.id) : []);
+    return { event: { id, name, subtitle: subtitle || null, active: $("#eventActive").checked } };
+  }
+
+  /** Anordnung, die ein neues Event übernimmt: aktuelles Event oder bisherige Preisliste */
+  function layoutToCopy() {
+    if (currentEvent) return currentLayout();
+    const known = new Set(catalog.items.map((i) => i.id));
+    return menu.flatMap((cat) => cat.items.map((it) => ({ id: it.id, category: cat.category })))
+      .filter((x) => known.has(x.id))
+      .reduce((layout, x) => Core.addToLayout(layout, x.id, x.category), []);
+  }
+
+  function saveEvent() {
+    const { event, error } = readEventForm();
+    if (error) return error;
+    if (editEventId) {
+      const old = catalog.events.find((e) => e.id === editEventId);
+      if (["name", "subtitle", "active"].some((k) => old[k] !== event[k])) commit("event", { event });
+      renderEventLists();
+      return null;
+    }
+    const layout = $("#eventCopy").checked ? layoutToCopy() : [];
+    if (event.active) {           // Gerät wechselt gleich aufs neue Event
+      storage.set(EVENT_KEY, event.id);
+      clearSale();
+      eventDlg.close();
+    }
+    commit("event", { event });
+    if (layout.length) commit("layout", { event_id: event.id, layout });
+    renderEventLists();
+    return null;
+  }
+
+  $("#eventEditForm").addEventListener("submit", (e) => {
+    if ((e.submitter ? e.submitter.value : "save") === "cancel") return;
+    const error = saveEvent();
+    if (error) {
+      e.preventDefault();
+      $("#eventError").textContent = error;
+      $("#eventError").hidden = false;
+    }
+  });
+
+  /* --- Änderungen anwenden und senden --- */
+
+  // Streng steigende Zeitstempel: zwei schnelle Änderungen dürfen sich nicht gleichen
+  let lastOpAt = 0;
+  function opTime() {
+    lastOpAt = Math.max(Date.now(), lastOpAt + 1);
+    return new Date(lastOpAt);
+  }
+
+  function commit(type, payload) {
+    const data = Sync.adminChange(Core.adminOp(type, payload, opTime()));
+    if (!data) {
+      showAdminError("Änderung ungültig – nicht gespeichert");
+      return false;
+    }
+    applyData(data);
+    render();
+    return true;
+  }
+
+  const saveLayout = (layout) => commit("layout", { event_id: currentEvent.id, layout });
+
+  function showAdminError(msg) {
+    $("#adminError").textContent = msg || "";
+    $("#adminError").hidden = !msg;
+  }
 
   /* ---------------- Passwort ---------------- */
   // Reine Client-Sperre (statische Seite): hält Unbefugte vom Bedienen ab.
@@ -737,7 +1107,7 @@
     $("#lock").hidden = true;
     $("#app").hidden = false;
     requestWakeLock();
-    if (catalog && !currentEvent) askEvent();
+    if (eventChoices().length && !currentEvent) askEvent();
   }
 
   $("#lockBtn").addEventListener("click", () => {

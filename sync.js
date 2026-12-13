@@ -19,6 +19,7 @@
   const K = {
     session: `${P}:sb-session`,
     outbox: `${P}:outbox`,
+    admin: `${P}:admin-outbox`,
     menu: `${P}:menu-cache`,
     device: `${P}:device`,
   };
@@ -48,6 +49,7 @@
     return {
       ...status,
       pending: outbox().length,
+      adminPending: adminOutbox().length,
       loggedIn: Boolean(session),
       email: session ? session.email : null,
       role: session && (session.role === "admin" || session.role === "kasse") ? session.role : null,
@@ -141,6 +143,7 @@
       session.role = role === "admin" || role === "kasse" ? role : null;
       ls.set(K.session, session);
       emit();
+      if (session.role === "admin" && adminOutbox().length) flush();
     } catch { /* offline – später erneut */ }
   }
 
@@ -224,6 +227,90 @@
     return ok;
   }
 
+  /* ---------- Admin-Warteschlange ----------
+   * Änderungen an Artikeln, Events und Anordnung: sofort lokal anwenden,
+   * dann der Reihe nach an die Datenbank senden (vor den Verkäufen).
+   */
+
+  function adminOutbox() {
+    const box = ls.get(K.admin);
+    return Array.isArray(box) ? box : [];
+  }
+
+  /** Änderung merken und lokal anwenden. Rückgabe: neue Daten (wie cachedMenu) oder null */
+  function adminChange(op) {
+    if (!enabled || !Core.validateAdminOp(op)) return null;
+    const cached = cachedMenu();
+    if (!cached || !cached.catalog) return null;
+    const data = { ...cached, catalog: Core.applyAdminOp(cached.catalog, op) };
+    ls.set(K.admin, [...adminOutbox(), op]);
+    ls.set(K.menu, data);
+    emit();
+    flush();
+    return data;
+  }
+
+  /** Manipulierte oder kaputte Änderungen nie senden */
+  function validAdminOutbox() {
+    const box = adminOutbox();
+    const valid = box.filter(Core.validateAdminOp);
+    if (valid.length !== box.length) {
+      console.warn(`${box.length - valid.length} ungültige Änderungen aus der Warteschlange entfernt`);
+      ls.set(K.admin, valid);
+    }
+    return valid;
+  }
+
+  const dropAdminOp = (op) => ls.set(K.admin, adminOutbox().filter((o) => o.id !== op.id));
+  // Vorübergehende Fehler: später erneut. Andere 4xx (ungültig, kein Admin) blockieren sonst ewig.
+  const retryLater = (status) => status >= 500 || status === 401 || status === 408 || status === 429;
+
+  /**
+   * Admin-Änderungen der Reihe nach senden. Antwort false (ältere Änderung)
+   * zählt als erledigt. Rückgabe: Fehlermeldung oder null.
+   */
+  async function flushAdmin(token) {
+    let error = null;
+    for (const op of validAdminOutbox()) {
+      const { path, body } = Core.adminOpRequest(op);
+      const send = (t) => request(path, { method: "POST", token: t, body });
+      let res = await send(token);
+      if (res.status === 401) {
+        token = await accessToken(true);
+        if (!token) return status.lastError;
+        res = await send(token);
+      }
+      if (!res.ok && retryLater(res.status)) return `Änderung nicht gesendet (HTTP ${res.status})`;
+      if (!res.ok) error = `Änderung vom Server abgelehnt (HTTP ${res.status})`;
+      dropAdminOp(op);
+    }
+    return error;
+  }
+
+  /** Einen Stapel Verkäufe senden. Rückgabe: true = es liegen noch mehr an */
+  async function flushSales(box, adminError) {
+    let token = await accessToken();
+    if (!token) return false;
+    const batch = box.slice(0, BATCH);
+    const send = (t) => request("/rest/v1/sales?on_conflict=id", {
+      method: "POST", token: t, body: batch, prefer: "resolution=ignore-duplicates,return=minimal",
+    });
+    let res = await send(token);
+    if (res.status === 401) {
+      token = await accessToken(true);
+      if (token) res = await send(token);
+    }
+    if (!res.ok) {
+      status.lastError = `Senden fehlgeschlagen (HTTP ${res.status})`;
+      return false;
+    }
+    const sent = new Set(batch.map((s) => s.id));
+    ls.set(K.outbox, outbox().filter((s) => !sent.has(s.id)));
+    status.lastSync = Date.now();
+    status.lastError = adminError;
+    return outbox().length > 0;
+  }
+
   let flushing = false;
   let flushQueued = false;
   let retryTimer = null;
@@ -240,33 +327,19 @@
       ls.set(K.outbox, valid);
       box = valid;
     }
-    if (!box.length || !session) { emit(); return; }
+    const admin = session && session.role === "admin" ? validAdminOutbox() : [];
+    if ((!box.length && !admin.length) || !session) { emit(); return; }
 
     flushing = true;
     status.syncing = true;
     emit();
     let again = false;
     try {
-      let token = await accessToken();
+      const token = await accessToken();
       if (!token) return;
-      const batch = box.slice(0, BATCH);
-      const send = (t) => request("/rest/v1/sales?on_conflict=id", {
-        method: "POST", token: t, body: batch, prefer: "resolution=ignore-duplicates,return=minimal",
-      });
-      let res = await send(token);
-      if (res.status === 401) {
-        token = await accessToken(true);
-        if (token) res = await send(token);
-      }
-      if (res.ok) {
-        const sent = new Set(batch.map((s) => s.id));
-        ls.set(K.outbox, outbox().filter((s) => !sent.has(s.id)));
-        status.lastSync = Date.now();
-        status.lastError = null;
-        again = outbox().length > 0;
-      } else {
-        status.lastError = `Senden fehlgeschlagen (HTTP ${res.status})`;
-      }
+      // Erst die Admin-Änderungen (neue Artikel/Events), dann die Verkäufe
+      status.lastError = admin.length ? await flushAdmin(token) : null;
+      if (box.length) again = await flushSales(box, status.lastError);
     } catch {
       status.lastError = navigator.onLine === false ? "Offline – wird später gesendet" : "Server nicht erreichbar";
     } finally {
@@ -290,6 +363,28 @@
     return { menu, pfandCents: Core.validatePfandCents(c.pfandCents), catalog, fetchedAt: status.menuFetchedAt };
   }
 
+  /** Admin: alles laden, auch Ausgeblendetes. Sonst/Fehler → null */
+  async function fetchAdminCatalog() {
+    if (!session || session.role !== "admin") return null;
+    try {
+      const token = await accessToken();
+      if (!token) return null;
+      const res = await request("/rest/v1/rpc/kasse_admin_catalog", { method: "POST", token, body: {} });
+      if (!res.ok) return null;
+      const c = await res.json();
+      return Core.validateCatalog(isPlain(c) ? { items: c.items, events: c.events, eventItems: c.event_items } : null);
+    } catch {
+      return null;
+    }
+  }
+
+  const isPlain = (v) => v != null && typeof v === "object" && !Array.isArray(v);
+
+  /** Noch nicht gesendete Änderungen auf frische Serverdaten legen, damit sie sichtbar bleiben */
+  function withPendingChanges(catalog) {
+    return catalog && adminOutbox().filter(Core.validateAdminOp).reduce(Core.applyAdminOp, catalog);
+  }
+
   async function fetchMenu() {
     if (!enabled) return null;
     try {
@@ -304,9 +399,10 @@
       const menu = Core.menuFromRows(rows);
       if (!menu) return null; // leere/ungültige Liste → lokale behalten
       // Ältere Datenbank ohne Events → Kasse wie bisher (catalog = null)
-      const catalog = r3.ok && r4.ok && Array.isArray(rows)
+      const publicCatalog = r3.ok && r4.ok && Array.isArray(rows)
         ? Core.validateCatalog({ items: rows, events: await r3.json(), eventItems: await r4.json() })
         : null;
+      const catalog = withPendingChanges((await fetchAdminCatalog()) || publicCatalog);
       let pfandCents = null;
       if (r2.ok) {
         const rows = await r2.json();
@@ -330,14 +426,14 @@
     document.addEventListener("visibilitychange", () => {
       if (document.visibilityState === "visible") flush();
     });
-    retryTimer = setInterval(() => { if (outbox().length) flush(); }, 30000);
+    retryTimer = setInterval(() => { if (outbox().length || adminOutbox().length) flush(); }, 30000);
   }
 
   window.KasseSync = Object.freeze({
     enabled,
     status: snapshot,
     subscribe(fn) { listeners.add(fn); fn(snapshot()); return () => listeners.delete(fn); },
-    record, flush, login, logout, fetchMenu, fetchRole, cachedMenu, device, setDeviceName,
+    record, adminChange, flush, login, logout, fetchMenu, fetchRole, cachedMenu, device, setDeviceName,
     _stop() { clearInterval(retryTimer); },
   });
 })();
