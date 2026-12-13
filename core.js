@@ -792,6 +792,78 @@
     return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
   }
 
+  /* ---------- Auswertung: Zoom der Diagramme ---------- */
+  /*
+   * Eine Ansicht ist { lo, hi }: erster und letzter sichtbarer Index
+   * (einschließlich) von n Intervallen. Sichtbar sind immer mindestens
+   * 2 Intervalle (sofern vorhanden) und höchstens alle.
+   */
+
+  const clamp01 = (v) => Math.min(1, Math.max(0, v));
+
+  /** Ganzer Bereich */
+  function zoomFull(n) {
+    return { lo: 0, hi: Number.isInteger(n) && n > 1 ? n - 1 : 0 };
+  }
+
+  /** Ansicht in die Grenzen bringen; die Breite bleibt beim Verschieben erhalten */
+  function zoomClamp(view, n) {
+    const full = zoomFull(n);
+    if (!isObj(view) || !Number.isFinite(view.lo) || !Number.isFinite(view.hi)) return full;
+    let lo = Math.round(Math.min(view.lo, view.hi));
+    const span = Math.min(full.hi, Math.max(Math.min(1, full.hi), Math.round(Math.max(view.lo, view.hi)) - lo));
+    lo = Math.min(Math.max(0, lo), full.hi - span);
+    return { lo, hi: lo + span };
+  }
+
+  /** Ist nur ein Teil sichtbar? */
+  function isZoomed(view, n) {
+    const v = zoomClamp(view, n);
+    return v.hi - v.lo < zoomFull(n).hi;
+  }
+
+  /**
+   * Zoomen um factor (> 1 = näher heran) um den Anker (0 = linker, 1 = rechter
+   * Rand der sichtbaren Fläche, z. B. die Mausposition). Der Punkt unter dem
+   * Anker bleibt an seiner Stelle; jeder Schritt ändert mindestens um 1 Intervall.
+   */
+  function zoomBy(view, n, factor, anchor = 0.5) {
+    const v = zoomClamp(view, n);
+    if (!(factor > 0) || factor === 1) return v;
+    const a = Number.isFinite(anchor) ? clamp01(anchor) : 0.5;
+    const span = v.hi - v.lo;
+    let next = Math.round(span / factor);
+    if (factor > 1 && next >= span) next = span - 1;
+    if (factor < 1 && next <= span) next = span + 1;
+    next = Math.min(zoomFull(n).hi, Math.max(1, next));
+    if (next === span) return v;   // schon am Anschlag: nicht verrutschen
+    const lo = Math.round(v.lo + a * span - a * next);
+    return zoomClamp({ lo, hi: lo + next }, n);
+  }
+
+  /** Verschieben um delta Intervalle (gerundet, in den Grenzen) */
+  function zoomPan(view, n, delta) {
+    const v = zoomClamp(view, n);
+    const d = Number.isFinite(delta) ? Math.round(delta) : 0;
+    return zoomClamp({ lo: v.lo + d, hi: v.hi + d }, n);
+  }
+
+  /** Aufgezogener Bereich a…b (Anteile 0…1 der sichtbaren Fläche) → neue Ansicht; ungültig → null */
+  function zoomSelect(view, n, a, b) {
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    const v = zoomClamp(view, n);
+    const at = (f) => v.lo + clamp01(f) * (v.hi - v.lo);
+    return zoomClamp({ lo: at(Math.min(a, b)), hi: at(Math.max(a, b)) }, n);
+  }
+
+  /** Höchstens max gleichmäßig verteilte Indizes für die Beschriftung der x-Achse */
+  function zoomTicks(view, max) {
+    const span = view.hi - view.lo;
+    const count = Math.max(1, Math.min(span + 1, max));
+    if (count === 1) return [view.lo];
+    return Array.from({ length: count }, (_, k) => view.lo + Math.round((k / (count - 1)) * span));
+  }
+
   /* ---------- Anmeldung mit Benutzername ---------- */
 
   const DOMAIN_RE = /^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
@@ -831,6 +903,7 @@
   }
 
   return {
+    zoomFull, zoomClamp, isZoomed, zoomBy, zoomPan, zoomSelect, zoomTicks,
     previewName, storagePrefix, loginDomain, sanitizeUsername, loginEmail, sanitizeDecimal, sanitizeDigits, parseGiven, centsToInput, validDate, reportParams, reportEventOptions, reportEventLabel, autoBucket, inWindow, timelineBuckets, isoDate, csvField,
     LIMITS, cleanText, toCents, parseEuro, validateMenu, menuFromRows, validatePfandCents,
     validateCatalog, activeEvents, menuForEvent, adminOp, validateAdminOp, applyAdminOp, adminOpRequest,

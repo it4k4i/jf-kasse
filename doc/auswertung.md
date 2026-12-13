@@ -34,6 +34,17 @@ Der Event-Filter wirkt auf alle Zahlen und Diagramme der Seite. Verkäufe aus ä
 
 „Automatisch“ wählt das feinste Intervall mit gut lesbarem Diagramm: 1 Tag → 15 Min, 2–3 Tage → 30 Min, bis 8 Tage → 1 Stunde, länger → Tag. Höchstens 2000 Intervalle pro Abfrage, z. B. 15 Minuten für bis zu 20 Tage. Das Uhrzeit-Fenster gilt auch hier: Bei „jeden Tag 17–20 Uhr“ fehlen die Nachtstunden im Diagramm. Punkte antippen bzw. mit der Maus darüberfahren zeigt den genauen Wert.
 
+**Zoomen (Verlauf und Uhrzeit):**
+
+| Gerät | Hineinzoomen | Verschieben (gezoomt) | Alles zeigen |
+|---|---|---|---|
+| Knöpfe | **+** / **−** über dem Diagramm | – | **Zurücksetzen** |
+| Maus | Mausrad über der gewünschten Stelle oder Bereich mit gedrückter Taste aufziehen | Ziehen, waagrechtes Mausrad | Doppelklick |
+| Tablet/Handy | zwei Finger auseinander | ein Finger waagrecht | Doppeltipp |
+| Tastatur (Diagramm angewählt) | `+` / `-` | `←` / `→` | `0` |
+
+Neben den Knöpfen steht der sichtbare Bereich, z. B. `17:00 – 20:00`. Achsen, Tooltips und die Höhe der y-Achse passen sich an. Mindestens 2 Intervalle bleiben sichtbar. Gezoomt wird nur in den schon geladenen Daten, also ohne neue Abfrage. Feiner als das gewählte Intervall geht es nicht: Für Viertelstunden „15 Minuten“ wählen. Neue Filter oder ein neues Intervall zeigen wieder alles. Ungezoomt scrollt die Seite mit einem Finger bzw. dem Mausrad ganz normal.
+
 **Angezeigt werden außerdem:**
 
 - **Kennzahlen:** Kasse gesamt, Warenumsatz, Pfand mit „raus“, „zurück“, „offen“ und netto

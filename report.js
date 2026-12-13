@@ -308,20 +308,10 @@
     $("#itemBars").replaceChildren(bars);
     $("#itemTable tbody").replaceChildren(tbody);
 
-    // Stunden 0–23
-    const byHour = new Map(hours.map((h) => [int(h.hour), h]));
-    const maxH = Math.max(1, ...hours.map((h) => int(h.qty)));
-    const hourFrag = document.createDocumentFragment();
-    for (let h = 0; h < 24; h++) {
-      const v = byHour.has(h) ? int(byHour.get(h).qty) : 0;
-      const col = el("div", "vbar");
-      col.title = `${h}–${h + 1} Uhr: ${v} Artikel, ${money(byHour.get(h)?.cents)}`;
-      const fill = el("div", "vbar-fill");
-      fill.style.height = `${(v / maxH) * 100}%`;
-      col.append(el("span", "vbar-value", v ? String(v) : ""), fill, el("span", "vbar-label", String(h)));
-      hourFrag.append(col);
-    }
-    $("#hourChart").replaceChildren(hourFrag);
+    // Stunden 0–23 (neue Daten: ganzer Tag)
+    hourRows = new Map(hours.map((h) => [int(h.hour), h]));
+    hourZoom.reset();
+    renderHours();
 
     // Tage
     const dayFrag = document.createDocumentFragment();
@@ -349,7 +339,202 @@
 
     $("#csvBtn").dataset.range = [params.p_from, params.p_to, params.p_event].filter(Boolean).join("_");
     tl.autoPick = true;   // nach neuem Laden: falls nichts gewählt, Topseller zeigen
+    tlZoom.reset();
     renderTimeline();
+  }
+
+  /* ---------------- Zoom (Verlauf und Uhrzeit) ---------------- */
+
+  /*
+   * Macht ein Diagramm entlang der x-Achse zoombar. Gezoomt wird nur in den
+   * schon geladenen Daten (keine neue Abfrage). Die Rechnung steckt in
+   * Core.zoom*; hier nur Ereignisse:
+   *  - Knöpfe + / − / Zurücksetzen, Tasten + - 0 ← →
+   *  - Mausrad um den Zeiger (am Anschlag scrollt die Seite normal weiter)
+   *  - Maus ziehen: ungezoomt Bereich aufziehen, gezoomt verschieben
+   *  - Touch: zwei Finger zoomen, ein Finger verschiebt (nur gezoomt –
+   *    sonst scrollt die Seite, siehe touch-action: pan-y im CSS)
+   *  - Doppelklick / Doppeltipp: alles zeigen
+   * draw() zeichnet neu und ruft dabei fit(n) mit der Anzahl der Intervalle;
+   * plot() liefert die Zeichenfläche (Bildschirm-x von Index lo bis hi).
+   */
+  const ZOOM_STEP = 1.5;
+  const TAP_SLOP = 8;          // px: weniger Bewegung = Tippen/Klick, kein Ziehen
+  const DOUBLE_TAP_MS = 350;
+
+  function zoomable(box, bar, { draw, plot, label }) {
+    const z = { n: 0, view: Core.zoomFull(0) };
+    const pointers = new Map();   // pointerId → { x, x0 }
+    let gesture = null;
+    let lastTap = 0;
+    const button = (k) => bar.querySelector(`[data-zoom="${k}"]`);
+    const span = () => z.view.hi - z.view.lo;
+    const frac = (x) => {
+      const p = plot();
+      return p.width > 0 ? (x - p.left) / p.width : 0.5;
+    };
+
+    /** Nach dem Zeichnen: Anzahl Intervalle übernehmen, Knöpfe und Anzeige aktualisieren */
+    let showAll = true;
+    z.fit = (n) => {
+      z.n = n;
+      z.view = showAll ? Core.zoomFull(n) : Core.zoomClamp(z.view, n);
+      showAll = false;
+      const zoomed = Core.isZoomed(z.view, n);
+      box.classList.toggle("is-zoomed", zoomed);
+      box.dataset.lo = z.view.lo;
+      box.dataset.hi = z.view.hi;
+      button("in").disabled = span() <= 1;
+      button("out").disabled = !zoomed;
+      button("reset").disabled = !zoomed;
+      bar.querySelector(".zoom-range").textContent = n > 1 ? label(z.view) : "";
+      return z.view;
+    };
+    /** Neue Daten: wieder alles zeigen (zeichnet nicht selbst) */
+    z.reset = () => { showAll = true; };
+
+    const canZoom = () => z.n > 2;
+    function set(view) {
+      const next = Core.zoomClamp(view, z.n);
+      if (next.lo === z.view.lo && next.hi === z.view.hi) return false;
+      z.view = next;
+      draw();
+      return true;
+    }
+    const zoomIn = (anchor) => set(Core.zoomBy(z.view, z.n, ZOOM_STEP, anchor));
+    const zoomOut = (anchor) => set(Core.zoomBy(z.view, z.n, 1 / ZOOM_STEP, anchor));
+    const resetView = () => set(Core.zoomFull(z.n));
+    const panBy = (buckets) => set(Core.zoomPan(z.view, z.n, buckets));
+
+    bar.addEventListener("click", (e) => {
+      const b = e.target.closest("button[data-zoom]");
+      if (!b) return;
+      ({ in: zoomIn, out: zoomOut, reset: resetView })[b.dataset.zoom]?.();
+    });
+
+    box.addEventListener("keydown", (e) => {
+      const step = Math.max(1, Math.round(span() / 4));
+      const actions = { "+": zoomIn, "=": zoomIn, "-": zoomOut, "0": resetView,
+        ArrowLeft: () => panBy(-step), ArrowRight: () => panBy(step) };
+      if (!canZoom() || !Object.prototype.hasOwnProperty.call(actions, e.key)) return;
+      actions[e.key]();
+      e.preventDefault();
+    });
+
+    // Mausrad / Trackpad. Nur wenn sich etwas ändert, wird das Scrollen der Seite verhindert.
+    box.addEventListener("wheel", (e) => {
+      if (!canZoom()) return;
+      const px = e.deltaMode === 1 ? 16 : 1;   // Zeilen → Pixel
+      const changed = Math.abs(e.deltaX) > Math.abs(e.deltaY)
+        ? panBy((e.deltaX * px / Math.max(1, plot().width)) * span())
+        : set(Core.zoomBy(z.view, z.n, Math.exp(-e.deltaY * px * 0.0025), frac(e.clientX)));
+      if (changed) e.preventDefault();
+    }, { passive: false });
+
+    box.addEventListener("dblclick", resetView);
+
+    /* Zeiger (Maus, Finger, Stift) */
+    /** Geste (neu) beginnen. Maus: ungezoomt oder mit Umschalt Bereich aufziehen, sonst verschieben */
+    function begin(mouse, shift) {
+      const xs = [...pointers.values()].map((p) => p.x);
+      const view = z.view;
+      if (xs.length >= 2) {
+        gesture = { type: "pinch", view, dist: Math.max(1, Math.abs(xs[0] - xs[1])), anchor: frac((xs[0] + xs[1]) / 2) };
+      } else if (Core.isZoomed(view, z.n) && !shift) {
+        gesture = { type: "pan", view, x: xs[0] };
+      } else if (mouse) {
+        gesture = { type: "select", x: xs[0] };
+      } else {
+        gesture = null;   // ein Finger ohne Zoom: die Seite scrollt
+      }
+    }
+
+    function selection(x0, x1) {
+      let s = box.querySelector(".zoom-select");
+      if (!s) box.append(s = el("div", "zoom-select"));
+      const r = box.getBoundingClientRect();
+      s.style.left = `${Math.min(x0, x1) - r.left}px`;
+      s.style.width = `${Math.abs(x1 - x0)}px`;
+    }
+
+    box.addEventListener("pointerdown", (e) => {
+      if (!canZoom() || (e.pointerType === "mouse" && e.button !== 0)) return;
+      pointers.set(e.pointerId, { x: e.clientX, x0: e.clientX });
+      try { box.setPointerCapture(e.pointerId); } catch { /* künstliche Ereignisse */ }
+      begin(e.pointerType === "mouse", e.shiftKey);
+    });
+
+    box.addEventListener("pointermove", (e) => {
+      const p = pointers.get(e.pointerId);
+      if (!p || !gesture) return;
+      p.x = e.clientX;
+      if (gesture.type === "pinch" && pointers.size >= 2) {
+        const [a, b] = [...pointers.values()].map((q) => q.x);
+        const scale = Math.max(1, Math.abs(a - b)) / gesture.dist;
+        if (Math.abs(Math.log(scale)) > 0.03) set(Core.zoomBy(gesture.view, z.n, scale, gesture.anchor));
+      } else if (gesture.type === "pan") {
+        const v = gesture.view;
+        set(Core.zoomPan(v, z.n, -((p.x - gesture.x) / Math.max(1, plot().width)) * (v.hi - v.lo)));
+      } else if (gesture.type === "select" && Math.abs(p.x - gesture.x) >= TAP_SLOP) {
+        selection(gesture.x, p.x);
+      }
+    });
+
+    function end(e) {
+      const p = pointers.get(e.pointerId);
+      if (!p) return;
+      pointers.delete(e.pointerId);
+      const g = gesture;
+      const tap = Math.abs(e.clientX - p.x0) < TAP_SLOP;
+      box.querySelector(".zoom-select")?.remove();
+      if (e.type === "pointerup" && g && g.type === "select" && !tap) {
+        set(Core.zoomSelect(z.view, z.n, frac(g.x), frac(e.clientX)));
+      }
+      if (e.type === "pointerup" && e.pointerType !== "mouse" && tap && !pointers.size && g?.type !== "pinch") {
+        if (e.timeStamp - lastTap < DOUBLE_TAP_MS) { resetView(); lastTap = 0; } else lastTap = e.timeStamp;
+      }
+      if (pointers.size) begin(false, false);   // z. B. ein Finger von zweien gehoben → weiter verschieben
+      else gesture = null;
+    }
+    box.addEventListener("pointerup", end);
+    box.addEventListener("pointercancel", end);
+
+    return z;
+  }
+
+  /* ---------------- Uhrzeit (Balken je Stunde) ---------------- */
+
+  let hourRows = new Map();
+  const hourBox = $("#hourChart");
+  const hourZoom = zoomable(hourBox, $("#hourZoom"), {
+    draw: renderHours,
+    // Mitte des ersten bis Mitte des letzten sichtbaren Balkens
+    plot: () => {
+      const r = hourBox.getBoundingClientRect();
+      const w = r.width / (hourZoom.view.hi - hourZoom.view.lo + 1);
+      return { left: r.left + w / 2, width: r.width - w };
+    },
+    label: (v) => `${v.lo}–${v.hi + 1} Uhr`,
+  });
+
+  function renderHours() {
+    const { lo, hi } = hourZoom.fit(24);
+    const qty = (h) => (hourRows.has(h) ? int(hourRows.get(h).qty) : 0);
+    let maxH = 1;
+    for (let h = lo; h <= hi; h++) maxH = Math.max(maxH, qty(h));
+    const frag = document.createDocumentFragment();
+    for (let h = lo; h <= hi; h++) {
+      const v = qty(h);
+      const col = el("div", "vbar");
+      col.title = `${h}–${h + 1} Uhr: ${v} Artikel, ${money(hourRows.get(h)?.cents)}`;
+      const fill = el("div", "vbar-fill");
+      fill.style.height = `${(v / maxH) * 100}%`;
+      col.append(el("span", "vbar-value", v ? String(v) : ""), fill, el("span", "vbar-label", String(h)));
+      frag.append(col);
+    }
+    hourBox.style.gridTemplateColumns = `repeat(${hi - lo + 1}, 1fr)`;
+    hourBox.classList.toggle("dense", hi - lo + 1 > 12);   // Handy: dann nur jede 2. Beschriftung
+    hourBox.replaceChildren(frag);
   }
 
   /* ---------------- Verlauf (Liniendiagramm) ---------------- */
@@ -357,7 +542,8 @@
   const SVG = "http://www.w3.org/2000/svg";
   const COLORS = ["#c0392b", "#2e86de", "#27ae60", "#f39c12", "#8e44ad", "#16a085", "#d35400", "#e84393", "#7f8c8d", "#2c3e50"];
   const TOTAL = "__total";
-  const tl = { selected: new Set(), metric: "qty", cumulative: false, autoPick: true };
+  const tl = { selected: new Set(), metric: "qty", cumulative: false, autoPick: true, buckets: [], geom: null };
+  const TL_MARGIN = Object.freeze({ l: 44, r: 12, t: 12, b: 34 });
 
   function svg(tag, attrs, text) {
     const n = document.createElementNS(SVG, tag);
@@ -424,20 +610,26 @@
     }
 
     const box = $("#tlChart");
+    tl.buckets = buckets;
     if (!series.length || !buckets.length) {
+      tlZoom.fit(0);
       box.replaceChildren(el("p", "tl-empty", items.length ? "Artikel auswählen" : "Keine Verkäufe im Zeitraum"));
       return;
     }
 
-    // Zeichnen
+    // Zeichnen: nur der sichtbare (gezoomte) Bereich lo…hi, y-Achse passend dazu
+    const { lo, hi } = tlZoom.fit(buckets.length);
+    const visible = series.map((s) => ({ ...s, values: s.values.slice(lo, hi + 1) }));
     const W = Math.max(280, Math.round(box.clientWidth || 600));
     const H = W < 500 ? 220 : 280;
-    const m = { l: 44, r: 12, t: 12, b: 34 };
+    const m = TL_MARGIN;
     const iw = W - m.l - m.r, ih = H - m.t - m.b;
-    const max = niceMax(Math.max(0, ...series.flatMap((s) => s.values)));
-    const x = (i) => m.l + (buckets.length === 1 ? iw / 2 : (i / (buckets.length - 1)) * iw);
+    tl.geom = { W, iw };
+    const max = niceMax(Math.max(0, ...visible.flatMap((s) => s.values)));
+    const x = (i) => m.l + (hi === lo ? iw / 2 : ((i - lo) / (hi - lo)) * iw);
     const y = (v) => m.t + ih - (v / max) * ih;
     const fmtY = (v) => (tl.metric === "cents" ? money(Math.round(v * 100)).replace(",00", "") : String(Math.round(v * 10) / 10));
+    const minutes = lastParams.p_bucket_minutes;
 
     const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, role: "img",
       "aria-label": `Verlauf ${tl.metric === "cents" ? "Umsatz" : "Stück"}` });
@@ -447,26 +639,44 @@
       root.append(svg("text", { x: m.l - 6, y: y(v) + 4, "text-anchor": "end" }, fmtY(v)));
     }
     const singleDay = lastParams.p_from === lastParams.p_to;
-    const ticks = Math.min(buckets.length, W < 500 ? 4 : 7);
-    for (let k = 0; k < ticks; k++) {
-      const i = ticks === 1 ? 0 : Math.round((k / (ticks - 1)) * (buckets.length - 1));
-      root.append(svg("text", { x: x(i), y: H - 10, "text-anchor": k === 0 ? "start" : k === ticks - 1 ? "end" : "middle" },
-        xLabel(buckets[i], lastParams.p_bucket_minutes, singleDay)));
-    }
-    for (const s of series) {
-      const pts = s.values.map((v, i) => `${x(i).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
+    const ticks = Core.zoomTicks({ lo, hi }, W < 500 ? 4 : 7);
+    ticks.forEach((i, k) => {
+      let anchor = "middle";
+      if (k === 0) anchor = "start";
+      else if (k === ticks.length - 1) anchor = "end";
+      root.append(svg("text", { x: x(i), y: H - 10, "text-anchor": anchor }, xLabel(buckets[i], minutes, singleDay)));
+    });
+    for (const s of visible) {
+      const pts = s.values.map((v, k) => `${x(lo + k).toFixed(1)},${y(v).toFixed(1)}`).join(" ");
       root.append(svg("polyline", { class: "line", points: pts, stroke: s.color, "data-item": s.id }));
-      if (buckets.length <= 120) {
-        s.values.forEach((v, i) => {
-          if (!v && !tl.cumulative) return;
-          const c = svg("circle", { cx: x(i), cy: y(v), r: 3.5, fill: s.color });
-          c.append(svg("title", null, `${s.name} · ${xLabel(buckets[i], lastParams.p_bucket_minutes, false)}: ${fmtY(v)}`));
-          root.append(c);
-        });
-      }
+      if (s.values.length > 120) continue;
+      s.values.forEach((v, k) => {
+        if (!v && !tl.cumulative) return;
+        const c = svg("circle", { cx: x(lo + k), cy: y(v), r: 3.5, fill: s.color });
+        c.append(svg("title", null, `${s.name} · ${xLabel(buckets[lo + k], minutes, false)}: ${fmtY(v)}`));
+        root.append(c);
+      });
     }
     box.replaceChildren(root);
   }
+
+  const tlBox = $("#tlChart");
+  const tlZoom = zoomable(tlBox, $("#tlZoom"), {
+    draw: renderTimeline,
+    // Zeichenfläche des SVG in Bildschirm-Pixeln (viewBox ist skaliert)
+    plot: () => {
+      const svgEl = tlBox.querySelector("svg");
+      const r = (svgEl || tlBox).getBoundingClientRect();
+      if (!svgEl || !tl.geom) return { left: r.left, width: r.width };
+      const s = r.width / tl.geom.W;
+      return { left: r.left + TL_MARGIN.l * s, width: tl.geom.iw * s };
+    },
+    label: (v) => {
+      const single = lastParams.p_from === lastParams.p_to;
+      const f = (i) => xLabel(tl.buckets[i], lastParams.p_bucket_minutes, single);
+      return `${f(v.lo)} – ${f(v.hi)}`;
+    },
+  });
 
   $("#tlItems").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-item]");
