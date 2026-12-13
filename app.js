@@ -680,7 +680,7 @@
   eventDlg.addEventListener("cancel", (e) => { if (!currentEvent && eventChoices().length) e.preventDefault(); });
 
   // Admin darf immer öffnen – auch bei nur einem Event, um ein neues anzulegen
-  $("#brand").addEventListener("click", () => { if (eventChoices().length > 1 || isAdmin()) askEvent(); });
+  $("#brand").addEventListener("click", () => { if (eventChoices().length > 1 || (isAdmin() && catalog)) askEvent(); });
 
   /* ---------------- Editor (nur Admin) ----------------
    * Jede Änderung wird zu einer Admin-Änderung (Core.adminOp), sofort lokal
@@ -745,7 +745,8 @@
 
   function renderEditor(root) {
     const frag = document.createDocumentFragment();
-    if (!currentEvent) frag.append(el("p", "muted", "Kein Event gewählt – über „Events“ eins wählen oder anlegen."));
+    if (!catalog) frag.append(el("p", "muted", "Die Datenbank kennt noch keine Events – bitte supabase/schema.sql in Supabase ausführen."));
+    else if (!currentEvent) frag.append(el("p", "muted", "Kein Event gewählt – über „Events“ eins wählen oder anlegen."));
     const layout = currentLayout().filter((l) => catalogItem(l.item_id));
     for (const [category, list] of groupLayout(layout)) {
       const sec = el("section", "cat");
@@ -756,6 +757,7 @@
     }
     root.replaceChildren(frag);
     $("#newItemBtn").hidden = $("#pickItemBtn").hidden = !currentEvent;
+    $("#eventsBtn").hidden = !catalog;   // ältere Datenbank: nichts zu bearbeiten
     $("#overrideBanner").hidden = true;
     $("#editBanner").hidden = true;
   }

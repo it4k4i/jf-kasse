@@ -466,3 +466,16 @@ def test_dialog_und_titel_passen_auf_das_handy(page, base_url, wm):
     page.click("#itemDialog button[value=cancel]")
     page.click("#adminToggle")
     expect(page.locator("#checkToggle")).to_be_visible()
+
+
+def test_alte_datenbank_ohne_events_editor_zeigt_hinweis(page, base_url, sb):
+    sb.events_missing = True
+    page.sb = sb
+    open_admin(page, base_url, sb)
+    expect(page.locator("#menu")).to_contain_text("schema.sql")
+    for btn in ("#newItemBtn", "#pickItemBtn", "#eventsBtn"):
+        expect(page.locator(btn)).to_be_hidden()
+    page.click("#brand")
+    expect(page.locator("#eventDialog")).to_be_hidden()
+    page.click("#adminToggle")
+    assert tiles(page) == ["gluehwein-rot", "kinderpunsch", "brettchen"]   # Kasse wie bisher
