@@ -125,6 +125,8 @@ create table if not exists public.event_items (
   sort     integer not null default 0,
   primary key (event_id, item_id)
 );
+-- Kachel beginnt eine neue Zeile (sonst fließt sie neben die vorherige)
+alter table public.event_items add column if not exists newline boolean not null default false;
 
 -- Tablet: Kategorie steht neben der vorherigen (statt darunter). Fehlt ein
 -- Eintrag, steht die Kategorie in einer neuen Zeile.
@@ -366,7 +368,7 @@ begin
 end
 $$;
 
--- Strikte Prüfung einer Anordnung: [{"item_id", "category", "sort"}, …]
+-- Strikte Prüfung einer Anordnung: [{"item_id", "category", "sort", "newline"?}, …]
 create or replace function kasse_private.valid_layout(layout jsonb)
 returns boolean
 language plpgsql
@@ -380,7 +382,12 @@ begin
     return false;
   end if;
   for e in select value from jsonb_array_elements(layout) loop
-    if not kasse_private.exact_keys(e, array['category','item_id','sort']) then return false; end if;
+    -- "newline" ist optional (ältere Geräte senden es nicht)
+    if not (kasse_private.exact_keys(e, array['category','item_id','sort'])
+            or kasse_private.exact_keys(e, array['category','item_id','newline','sort'])) then
+      return false;
+    end if;
+    if e ? 'newline' and jsonb_typeof(e->'newline') <> 'boolean' then return false; end if;
     if jsonb_typeof(e->'item_id') <> 'string' or jsonb_typeof(e->'category') <> 'string' then return false; end if;
     if jsonb_typeof(e->'sort') <> 'number' or (e->>'sort') !~ '^[0-9]{1,6}$' then return false; end if;
   end loop;
@@ -441,9 +448,9 @@ begin
   end if;
 
   delete from public.event_items where event_id = p_event_id;
-  insert into public.event_items (event_id, item_id, category, sort)
-    select p_event_id, l.item_id, btrim(l.category), l.sort
-    from jsonb_to_recordset(p_layout) as l(item_id text, category text, sort int);
+  insert into public.event_items (event_id, item_id, category, sort, newline)
+    select p_event_id, l.item_id, btrim(l.category), l.sort, coalesce(l.newline, false)
+    from jsonb_to_recordset(p_layout) as l(item_id text, category text, sort int, newline boolean);
   delete from public.event_categories where event_id = p_event_id;
   insert into public.event_categories (event_id, category, beside)
     select p_event_id, btrim(c.category), c.beside

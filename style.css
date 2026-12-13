@@ -229,7 +229,17 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .tile-wrap { display: flex; flex-direction: column; gap: .3rem; min-width: 0; }
 .tile-wrap .tile { border-style: dashed; border-color: var(--edit-line); }
 .tile-wrap.hidden-item .tile { opacity: .55; }
-.moves { display: grid; grid-template-columns: 1fr 1fr; gap: .3rem; }
+.moves { display: grid; grid-template-columns: repeat(auto-fit, minmax(32px, 1fr)); gap: .3rem; }
+.moves .move { min-width: 32px; padding: 0; }
+.moves .grip { cursor: grab; touch-action: none; }
+/* Kachel beginnt eine neue Zeile (untereinander), im Editor festgelegt */
+.grid > .tile.newline, .grid > .tile-wrap.newline { grid-column-start: 1; }
+.tile-wrap.dragging { opacity: .5; }
+.tile-wrap.drop { border-radius: 12px; }
+.tile-wrap.drop.left { box-shadow: -5px 0 0 var(--accent, #3b82f6); }
+.tile-wrap.drop.right { box-shadow: 5px 0 0 var(--accent, #3b82f6); }
+.tile-wrap.drop.above { box-shadow: 0 -5px 0 var(--accent, #3b82f6); }
+.tile-wrap.drop.below { box-shadow: 0 5px 0 var(--accent, #3b82f6); }
 .move {
   min-height: 40px; min-width: 40px;
   border: 1px solid var(--line); border-radius: 10px;

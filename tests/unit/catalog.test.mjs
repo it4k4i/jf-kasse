@@ -354,3 +354,75 @@ test("Anordnung mit Kategorien: Änderung, Prüfung, lokal anwenden, senden", ()
   assert.deepEqual(Core.categoriesOf(plain, "sommerfest"), C(["Essen", false], ["Getränke", false]), "ohne Kategorien = untereinander");
   assert.equal("p_categories" in Core.adminOpRequest(Core.adminOp("layout", { event_id: "x", layout }, T(10))).body, false);
 });
+
+/* ---------------- Kacheln untereinander (neue Zeile) ---------------- */
+
+const N = (...rows) => rows.map(([item_id, category, sort, newline]) =>
+  (newline ? { item_id, category, sort, newline: true } : { item_id, category, sort }));
+const itemRows = (layout) => Core.itemRows(layout).map((r) => r.join(" "));
+const abc = () => L(["a", "X", 10], ["b", "X", 20], ["c", "X", 30], ["d", "Y", 40]);
+
+test("validateCatalog/layoutOf: Merkmal neue Zeile bleibt erhalten, sonst fehlt es", () => {
+  const c = Core.validateCatalog({ ...catalog(), eventItems: [
+    { event_id: "sommerfest", item_id: "gluehwein", category: "G", sort: 1 },
+    { event_id: "sommerfest", item_id: "wurst", category: "G", sort: 2, newline: true },
+    { event_id: "sommerfest", item_id: "punsch", category: "G", sort: 3, newline: "ja" },
+  ] });
+  assert.deepEqual(Core.layoutOf(c, "sommerfest"), N(["gluehwein", "G", 10], ["wurst", "G", 20, true]));
+  assert.deepEqual([...Core.newlinesOf(c, "sommerfest")], ["wurst"]);
+});
+
+test("itemRows: Zeilen je Kategorie", () => {
+  assert.deepEqual(itemRows(N(["a", "X", 10], ["b", "X", 20, true], ["c", "X", 30], ["d", "Y", 40, true])), ["a", "b c", "d"]);
+});
+
+test("normalize: erste Kachel einer Kategorie braucht kein Merkmal", () => {
+  assert.deepEqual(Core.moveItem(N(["a", "X", 10, true], ["b", "X", 20]), "b", "X", 1), N(["a", "X", 10], ["b", "X", 20]));
+});
+
+test("toggleNewline: Knopf ↵ setzt bzw. entfernt die neue Zeile", () => {
+  const on = Core.toggleNewline(abc(), "b");
+  assert.deepEqual(itemRows(on), ["a", "b c", "d"]);
+  assert.deepEqual(itemRows(Core.toggleNewline(on, "b")), ["a b c", "d"]);
+  assert.deepEqual(Core.toggleNewline(abc(), "a"), abc(), "erste Kachel: nichts zu tun");
+});
+
+test("placeItem: unter eine Kachel ziehen = untereinander", () => {
+  let l = Core.placeItem(abc(), "b", "a", "below");
+  assert.deepEqual(itemRows(l), ["a c", "b", "d"]);
+  l = Core.placeItem(l, "c", "b", "below");
+  assert.deepEqual(itemRows(l), ["a", "b", "c", "d"], "Spalte");
+});
+
+test("placeItem: über eine Kachel ziehen = eigene Zeile davor", () => {
+  assert.deepEqual(itemRows(Core.placeItem(abc(), "c", "a", "above")), ["c", "a b", "d"]);
+});
+
+test("placeItem: links/rechts neben eine Kachel = nebeneinander", () => {
+  const col = N(["a", "X", 10], ["b", "X", 20, true], ["c", "X", 30, true]);
+  assert.deepEqual(itemRows(Core.placeItem(col, "c", "a", "right")), ["a c", "b"]);
+  assert.deepEqual(itemRows(Core.placeItem(col, "c", "b", "left")), ["a", "c b"]);
+});
+
+test("placeItem: wer eine Zeile anführt und weggeht, lässt den Nachbarn die Zeile anführen", () => {
+  const l = N(["a", "X", 10], ["b", "X", 20, true], ["c", "X", 30], ["d", "Y", 40]);   // a | b c | d
+  assert.deepEqual(itemRows(Core.placeItem(l, "b", "d", "right")), ["a", "c", "d b"]);
+});
+
+test("placeItem: in eine andere Kategorie und Sonderfälle", () => {
+  assert.deepEqual(shape(Core.placeItem(abc(), "a", "d", "left")), ["X:b", "X:c", "Y:a", "Y:d"]);
+  assert.deepEqual(Core.placeItem(abc(), "a", "a", "below"), abc());
+  assert.deepEqual(Core.placeItem(abc(), "zz", "a", "below"), abc());
+  assert.deepEqual(Core.placeItem(abc(), "a", "zz", "below"), abc());
+});
+
+test("Anordnung mit neuen Zeilen: Prüfung und Senden", () => {
+  const layout = N(["wurst", "Essen", 10], ["gluehwein", "Essen", 20, true]);
+  const op = Core.adminOp("layout", { event_id: "sommerfest", layout }, T(10));
+  assert.ok(Core.validateAdminOp(op));
+  assert.equal(Core.validateAdminOp({ ...op, layout: [{ ...layout[1], newline: "ja" }] }), false);
+  assert.equal(Core.validateAdminOp({ ...op, layout: [{ ...layout[1], newline: false }] }), true, "false ist erlaubt");
+  assert.deepEqual(Core.adminOpRequest(op).body.p_layout, layout);
+  const c = Core.applyAdminOp(Core.validateCatalog(catalog()), op);
+  assert.deepEqual([...Core.newlinesOf(c, "sommerfest")], ["gluehwein"]);
+});

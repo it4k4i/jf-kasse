@@ -13,6 +13,7 @@ run() {
   psql "$1" -v ON_ERROR_STOP=1 -q -f tests/sql/test_events.sql
   psql "$1" -v ON_ERROR_STOP=1 -q -f tests/sql/test_admin.sql
   psql "$1" -v ON_ERROR_STOP=1 -q -f tests/sql/test_categories.sql
+  psql "$1" -v ON_ERROR_STOP=1 -q -f tests/sql/test_newline.sql
   # Startdaten müssen gültig und wiederholbar sein (wird zurückgerollt)
   psql "$1" -v ON_ERROR_STOP=1 -q -f tests/sql/test_seed.sql
 }

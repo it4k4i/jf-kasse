@@ -6,7 +6,7 @@ Die Kasse ist nicht auf den Weihnachtsmarkt festgelegt. Jede Veranstaltung, z. B
 |---|---|
 | `menu_items` | **Artikel-Katalog** für alle Events: Name, Zusatzzeile, Preis, Pfand, aktiv |
 | `events` | Events: `id`, `name` (oben links in der Kasse), `subtitle`, `active` |
-| `event_items` | Welcher Artikel in welchem Event steht, unter welcher Überschrift (`category`) und an welcher Stelle (`sort`) |
+| `event_items` | Welcher Artikel in welchem Event steht, unter welcher Überschrift (`category`), an welcher Stelle (`sort`) und ob die Kachel eine neue Zeile beginnt (`newline`) |
 | `event_categories` | Welche Überschrift auf dem Tablet **neben** der vorherigen steht (`beside`). Kein Eintrag = eigene Zeile |
 | `sales` | Jeder Verkauf merkt sich sein Event (`event_id`) |
 
@@ -35,6 +35,7 @@ So können **mehrere Events gleichzeitig** laufen, z. B. Weihnachtsmarkt am Glü
 |---|---|
 | Kachel verschieben | **◀ ▶** auf der Kachel |
 | Überschrift verschieben | **▲ ▼** an der Überschrift |
+| Kacheln nebeneinander oder untereinander | Kachel am Griff **⠿** packen und auf eine andere Kachel ziehen: linker/rechter Rand = daneben, oben/unten = eigene Zeile davor/danach (auch in eine andere Überschrift). Ohne Ziehen: **↵** setzt die Kachel in eine neue Zeile (nochmal = wieder daneben). Bekommen alle Kacheln einer Überschrift ↵, stehen sie als Spalte untereinander. |
 | Kategorien nebeneinander (Tablet) | Am Griff **⠿** packen und auf eine andere Kategorie ziehen: linker/rechter Rand = daneben, oben/unten = eigene Zeile davor/danach. Ohne Ziehen: **⇆** stellt sie neben die vorherige (nochmal = wieder darunter). Auf dem Handy stehen Kategorien immer untereinander. |
 | Artikel ändern, in andere Überschrift, ausblenden | Kachel antippen → Dialog (Name, Zusatzzeile, Preis, Pfand, Überschrift inkl. **+ Neue Kategorie …**, sichtbar) |
 | Artikel aus dem Event nehmen | Kachel antippen → **Aus Event entfernen** |

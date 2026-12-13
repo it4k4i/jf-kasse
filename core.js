@@ -154,7 +154,10 @@
     if (!isObj(r) || !validId(r.event_id) || !validId(r.item_id)) return null;
     const category = cleanText(r.category, LIMITS.categoryMax);
     if (!category || !isInt(r.sort, 0, LIMITS.sortMax)) return null;
-    return { event_id: r.event_id, item_id: r.item_id, category, sort: r.sort };
+    if (r.newline != null && typeof r.newline !== "boolean") return null;
+    const out = { event_id: r.event_id, item_id: r.item_id, category, sort: r.sort };
+    if (r.newline) out.newline = true;   // Kachel beginnt eine neue Zeile
+    return out;
   }
 
   /** Gültige Einträge, je Schlüssel nur der erste */
@@ -239,7 +242,8 @@
     if (!validId(eventId) || !Array.isArray(layout) || layout.length > LAYOUT_MAX) return false;
     const seen = new Set();
     for (const l of layout) {
-      if (!sameKeys(l, LAYOUT_KEYS) || seen.has(l.item_id)) return false;
+      const keys = hasOwn(l, "newline") ? [...LAYOUT_KEYS, "newline"] : LAYOUT_KEYS;
+      if (!sameKeys(l, keys) || seen.has(l.item_id)) return false;
       const v = validateEventItem({ event_id: eventId, ...l });
       if (!v || v.category !== l.category) return false;
       seen.add(l.item_id);
@@ -339,9 +343,72 @@
     return [...cats];
   }
 
+  // newline nur behalten, wenn gesetzt und nicht die erste Kachel ihrer Kategorie
   const normalizeLayout = (rows) => groupByCategory(rows)
-    .flatMap(([, list]) => list)
-    .map((r, i) => ({ item_id: r.item_id, category: r.category, sort: (i + 1) * 10 }));
+    .flatMap(([, list]) => list.map((r, k) => ({ ...r, newline: k > 0 && r.newline === true })))
+    .map((r, i) => {
+      const out = { item_id: r.item_id, category: r.category, sort: (i + 1) * 10 };
+      if (r.newline) out.newline = true;
+      return out;
+    });
+
+  /** Kacheln, die eine neue Zeile beginnen (für die Anzeige) */
+  function newlinesOf(catalog, eventId) {
+    return new Set(layoutOf(catalog, eventId).filter((l) => l.newline).map((l) => l.item_id));
+  }
+
+  /** Zeilen je Kategorie: [[item_id, …], …] */
+  function itemRows(layout) {
+    const rows = [];
+    let cat = null;
+    for (const l of layout) {
+      if (l.category !== cat || l.newline) rows.push([]);
+      rows[rows.length - 1].push(l.item_id);
+      cat = l.category;
+    }
+    return rows;
+  }
+
+  /** Knopf ↵: Kachel beginnt eine neue Zeile bzw. wieder nicht */
+  function toggleNewline(layout, itemId) {
+    return normalizeLayout(layout.map((l) => (l.item_id === itemId ? { ...l, newline: !l.newline } : l)));
+  }
+
+  /**
+   * Kachel an eine andere ziehen. "left"/"right" = in deren Zeile,
+   * "above"/"below" = eigene Zeile vor/nach deren Zeile (auch in andere Kategorie).
+   */
+  function placeItem(layout, itemId, targetId, where) {
+    const moving = layout.find((l) => l.item_id === itemId);
+    if (!moving || itemId === targetId || !layout.some((l) => l.item_id === targetId)) return layout;
+    const rest = layout.map((l) => ({ ...l }));
+    // Herausnehmen; ein Nachbar rechts davon übernimmt den Zeilenanfang
+    const i = rest.findIndex((l) => l.item_id === itemId);
+    const next = rest[i + 1];
+    if (next && next.category === moving.category && !next.newline) next.newline = Boolean(moving.newline);
+    rest.splice(i, 1);
+
+    const t = rest.findIndex((l) => l.item_id === targetId);
+    const target = rest[t];
+    const [start, end] = rowBounds(rest, t, (k) => rest[k].newline || rest[k].category !== rest[k - 1].category);
+
+    const m = { item_id: itemId, category: target.category, newline: false };
+    if (where === "left") {
+      m.newline = Boolean(target.newline);
+      target.newline = false;
+      rest.splice(t, 0, m);
+    } else if (where === "right") {
+      rest.splice(t + 1, 0, m);
+    } else if (where === "above") {
+      m.newline = Boolean(rest[start].newline);
+      rest[start].newline = true;
+      rest.splice(start, 0, m);
+    } else {
+      m.newline = true;
+      rest.splice(end + 1, 0, m);
+    }
+    return normalizeLayout(rest);
+  }
 
   function layoutOf(catalog, eventId) {
     return normalizeLayout(catalog.eventItems.filter((x) => x.event_id === eventId).sort((a, b) => a.sort - b.sort));
@@ -418,7 +485,7 @@
     cats = cats.filter((_, k) => k !== i);
 
     const t = cats.findIndex((c) => c.category === target);
-    const [rowStart, rowEnd] = rowBounds(cats, t);
+    const [rowStart, rowEnd] = rowBounds(cats, t, (k) => !cats[k].beside);
 
     const moving = { category, beside: false };
     if (where === "right") {
@@ -436,11 +503,11 @@
     return { layout: orderLayout(layout, cats.map((c) => c.category)), categories: cats };
   }
 
-  /** Erste und letzte Position der Zeile, in der cats[i] steht */
-  function rowBounds(cats, i) {
+  /** Erste und letzte Position der Zeile um i; startsRow(k) = beginnt bei k eine neue Zeile? */
+  function rowBounds(list, i, startsRow) {
     let start = i, end = i;
-    while (start > 0 && cats[start].beside) start--;
-    while (cats[end + 1] && cats[end + 1].beside) end++;
+    while (start > 0 && !startsRow(start)) start--;
+    while (end + 1 < list.length && !startsRow(end + 1)) end++;
     return [start, end];
   }
 
@@ -769,6 +836,7 @@
     validateCatalog, activeEvents, menuForEvent, adminOp, validateAdminOp, applyAdminOp, adminOpRequest,
     layoutOf, moveItem, moveCategory, addToLayout, removeFromLayout, slugify,
     categoriesFor, categoriesOf, categoryRows, placeCategory, toggleBeside,
+    newlinesOf, itemRows, toggleNewline, placeItem,
     cleanDeviceName, computeTotals, uuid, buildSale, validateSale, validSupabaseUrl,
   };
 });

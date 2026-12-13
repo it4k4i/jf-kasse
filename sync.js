@@ -269,17 +269,28 @@
    * Admin-Änderungen der Reihe nach senden. Antwort false (ältere Änderung)
    * zählt als erledigt. Rückgabe: Fehlermeldung oder null.
    */
+  const SCHEMA_OLD = "Datenbank veraltet – bitte supabase/schema.sql in Supabase erneut ausführen";
+
   async function flushAdmin(token) {
     let error = null;
     for (const op of validAdminOutbox()) {
       const { path, body } = Core.adminOpRequest(op);
-      const send = (t) => request(path, { method: "POST", token: t, body });
+      const send = (t, b = body) => request(path, { method: "POST", token: t, body: b });
       let res = await send(token);
       if (res.status === 401) {
         token = await accessToken(true);
         if (!token) return status.lastError;
         res = await send(token);
       }
+      // 404 = Funktion mit diesen Parametern fehlt (Schema älter als die App).
+      // Ohne „Kategorien nebeneinander“ speichern, statt die Anordnung zu verlieren.
+      if (res.status === 404 && body.p_categories) {
+        const { p_categories: _ignored, ...plain } = body;
+        res = await send(token, plain);
+        if (res.ok) error = `Kategorien nebeneinander nicht gespeichert. ${SCHEMA_OLD}`;
+      }
+      // Funktion fehlt ganz: Änderung behalten, bis die Datenbank aktualisiert ist
+      if (res.status === 404) return SCHEMA_OLD;
       if (!res.ok && retryLater(res.status)) return `Änderung nicht gesendet (HTTP ${res.status})`;
       if (!res.ok) error = `Änderung vom Server abgelehnt (HTTP ${res.status})`;
       dropAdminOp(op);
@@ -392,7 +403,7 @@
         request("/rest/v1/menu_items?select=id,category,name,note,price_cents,pfand,sort&active=is.true&order=sort.asc,name.asc"),
         request("/rest/v1/settings?select=key,value&key=eq.pfand_cents"),
         request("/rest/v1/events?select=id,name,subtitle,active"),
-        request("/rest/v1/event_items?select=event_id,item_id,category,sort"),
+        request("/rest/v1/event_items?select=*"),   // * = auch ohne Spalte newline (älteres Schema)
         request("/rest/v1/event_categories?select=event_id,category,beside"),
       ]);
       if (!r1.ok) throw new Error(`HTTP ${r1.status}`);

@@ -117,6 +117,7 @@
     if (adminMode) return renderEditor(root);
     const frag = document.createDocumentFragment();
     const beside = new Map(currentCategories().map((c) => [c.category, c.beside]));
+    const newlines = catalog && currentEvent ? Core.newlinesOf(catalog, currentEvent.id) : new Set();
     let row = null;
 
     for (const cat of menu) {
@@ -133,7 +134,7 @@
           note: it.note,
           price: money(priceOf(id)),
           sub: it.pfand ? `+ ${money(it.pfand * pfandPrice())} Pfand` : null,
-          extraClass: has(overrides, id) ? "changed" : "",
+          extraClass: [has(overrides, id) ? "changed" : "", newlines.has(id) ? "newline" : ""].join(" ").trim(),
           qty: state.cart.get(id),
         }));
       }
@@ -725,9 +726,10 @@
     return b;
   }
 
-  function editorTile(entry) {
+  function editorTile(entry, first) {
     const it = catalogItem(entry.item_id);
-    const wrap = el("div", `tile-wrap${it.active ? "" : " hidden-item"}`);
+    const wrap = el("div", `tile-wrap${it.active ? "" : " hidden-item"}${entry.newline ? " newline" : ""}`);
+    wrap.dataset.item = it.id;
     const t = tile(it.id, {
       name: it.name,
       note: it.active ? it.note : "ausgeblendet",
@@ -735,9 +737,12 @@
       sub: it.pfand ? `${it.pfand} × Pfand` : null,
     });
     const moves = el("div", "moves");
-    moves.append(
+    const grip = moveButton("⠿", { dragItem: it.id }, `${it.name} ziehen`);
+    grip.classList.add("grip");
+    moves.append(grip,
       moveButton("◀", { move: "-1", id: it.id }, `${it.name} nach vorne`),
       moveButton("▶", { move: "1", id: it.id }, `${it.name} nach hinten`));
+    if (!first) moves.append(moveButton("↵", { newline: it.id }, `${it.name} in neue Zeile (untereinander)`));
     wrap.append(t, moves);
     return wrap;
   }
@@ -766,7 +771,7 @@
         const sec = el("section", "cat");
         sec.dataset.category = category;
         const grid = el("div", "grid");
-        for (const entry of groups.get(category)) grid.append(editorTile(entry));
+        groups.get(category).forEach((entry, k) => grid.append(editorTile(entry, k === 0)));
         sec.append(editorHeading(category, r === 0 && i === 0), grid);
         row.append(sec);
       });
@@ -793,6 +798,8 @@
     if (m) return moveTile(m.dataset.id, Number(m.dataset.move));
     const c = e.target.closest("button[data-cat-move]");
     if (c) return changeLayout(Core.moveCategory(currentLayout(), c.dataset.cat, Number(c.dataset.catMove)));
+    const n = e.target.closest("button[data-newline]");
+    if (n) return changeLayout(Core.toggleNewline(currentLayout(), n.dataset.newline));
     const b = e.target.closest("button[data-beside]");
     if (b) return changeLayout(currentLayout(), Core.toggleBeside(currentLayout(), currentCategories(), b.dataset.beside));
     const t = e.target.closest(".tile");
@@ -818,15 +825,19 @@
 
   let dragging = null;
 
-  /** Ziel-Kategorie und Bereich unter dem Finger/Zeiger */
+  /**
+   * Ziel unter dem Finger/Zeiger: Kategorie (beim Ziehen einer Kategorie) oder
+   * Kachel (beim Ziehen einer Kachel), samt Bereich links/rechts/oben/unten.
+   */
   function dropTarget(x, y) {
     const hit = document.elementFromPoint(x, y);
-    const sec = hit && hit.closest("#menu section.cat[data-category]");
+    const sel = dragging.kind === "item" ? "#menu .tile-wrap[data-item]" : "#menu section.cat[data-category]";
+    const sec = hit && hit.closest(sel);
     if (!sec) return null;
     const r = sec.getBoundingClientRect();
     const fx = (x - r.left) / r.width;
     const where = fx < 0.25 ? "left" : fx > 0.75 ? "right" : y - r.top < r.height / 2 ? "above" : "below";
-    return { sec, category: sec.dataset.category, where };
+    return { sec, id: sec.dataset.item || sec.dataset.category, where };
   }
 
   /** Markierungen entfernen – über die aktuelle Ansicht, sie kann inzwischen neu gezeichnet sein */
@@ -838,16 +849,17 @@
 
   function markDrop(target) {
     for (const s of document.querySelectorAll("#menu .drop")) s.classList.remove("drop", "left", "right", "above", "below");
-    if (target && target.category !== dragging) target.sec.classList.add("drop", target.where);
+    if (target && target.id !== dragging.id) target.sec.classList.add("drop", target.where);
   }
 
   function dragStart(e) {
-    const grip = e.target.closest("button[data-drag]");
+    const grip = e.target.closest("button[data-drag], button[data-drag-item]");
     if (!grip || !adminMode) return;
     e.preventDefault();
     grip.setPointerCapture(e.pointerId);
-    dragging = grip.dataset.drag;
-    grip.closest("section.cat").classList.add("dragging");
+    const item = grip.dataset.dragItem;
+    dragging = item ? { kind: "item", id: item } : { kind: "category", id: grip.dataset.drag };
+    grip.closest(item ? ".tile-wrap" : "section.cat").classList.add("dragging");
   }
 
   function dragMove(e) {
@@ -858,10 +870,11 @@
     if (!dragging) return;
     const target = e.type === "pointerup" ? dropTarget(e.clientX, e.clientY) : null;
     clearDragMarks();
-    const category = dragging;
+    const { kind, id } = dragging;
     dragging = null;
-    if (!target || target.category === category) return;
-    const r = Core.placeCategory(currentLayout(), currentCategories(), category, target.category, target.where);
+    if (!target || target.id === id) return;
+    if (kind === "item") return changeLayout(Core.placeItem(currentLayout(), id, target.id, target.where));
+    const r = Core.placeCategory(currentLayout(), currentCategories(), id, target.id, target.where);
     changeLayout(r.layout, r.categories);
   }
 

@@ -67,6 +67,9 @@ class FakeSupabase:
         self.event_items = []
         self.event_categories = []      # Kategorien nebeneinander (Tablet)
         self.categories_missing = False # Schema ohne Tabelle event_categories
+        self.layout_without_categories = False  # save_layout kennt p_categories noch nicht
+        self.admin_functions_missing = False    # Schema ganz ohne Admin-Funktionen
+        self.admin_calls_missing = []
         self.events_missing = False     # altes Schema ohne Tabelle events
         self.sales = {}            # id → Verkauf (wie DB mit Primärschlüssel)
         self.requests = []         # (method, path, headers, body)
@@ -263,6 +266,10 @@ class FakeSupabase:
             return self._json(route, 200, {
                 "items": [{"active": True, **r} for r in self.rows],
                 "events": self.events, "event_items": self.event_items, "event_categories": self.event_categories})
+        # PostgREST: Funktion mit diesen Parametern gibt es (noch) nicht → 404 PGRST202
+        if self.admin_functions_missing or (name == "save_layout" and "p_categories" in params and self.layout_without_categories):
+            self.admin_calls_missing.append((name, params))
+            return self._json(route, 404, {"code": "PGRST202", "message": "Could not find the function"})
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", params["p_changed_at"]), params
         self.admin_calls.append((name, params))
         if self.admin_fail_status:
@@ -299,7 +306,8 @@ class FakeSupabase:
         if ev.get("layout_changed_at", "") >= p["p_changed_at"]:
             return False
         for entry in p["p_layout"]:
-            assert set(entry) == {"item_id", "category", "sort"}, entry
+            assert set(entry) - {"newline"} == {"item_id", "category", "sort"}, entry   # newline optional
+            assert isinstance(entry.get("newline", False), bool), entry
             assert any(r["id"] == entry["item_id"] for r in self.rows), entry
         self.event_items = [x for x in self.event_items if x["event_id"] != ev["id"]] + [
             {"event_id": ev["id"], **entry} for entry in p["p_layout"]]
