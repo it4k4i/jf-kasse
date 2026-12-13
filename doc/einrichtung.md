@@ -38,7 +38,7 @@ update kasse_private.users set role = 'admin' where email = 'kasse@feuerwehr-bei
 
 Seit Version 3 gibt es **Events**: Die Artikel stehen weiter in `menu_items` (Preis, Pfand, Name), Überschrift und Reihenfolge der Kacheln kommen pro Event aus `event_items`. Details: [Events](events.md).
 
-1. **SQL Editor:** [`supabase/schema.sql`](../supabase/schema.sql) **erneut komplett ausführen**. Das Skript ist wiederholbar: Vorhandene Tabellen und Daten bleiben, neu kommen die Tabellen `events` und `event_items`, die Spalte `sales.event_id` und die Admin-Funktionen.
+1. **SQL Editor:** [`supabase/schema.sql`](../supabase/schema.sql) **erneut komplett ausführen**. Das Skript ist wiederholbar: Vorhandene Tabellen und Daten bleiben, neu kommen die Tabellen `events`, `event_items` und `event_categories`, die Spalte `sales.event_id` und die Admin-Funktionen.
 2. **Ein Event anlegen**, auf einem der beiden Wege:
    - [`supabase/seed.sql`](../supabase/seed.sql) erneut ausführen. Es legt das Event `weihnachtsmarkt` mit allen aktiven Artikeln an, eine schon vorhandene Anordnung bleibt erhalten. ⚠️ `seed.sql` setzt aber auch **Preise, Namen und Pfand** der mitgelieferten Artikel sowie den Pfandbetrag auf die Werte aus der Datei zurück. Wer Preise in Supabase geändert hat, nimmt besser den zweiten Weg.
    - Oder nur das Event anlegen und alle aktiven Artikel mit ihrer bisherigen Überschrift und Reihenfolge übernehmen:

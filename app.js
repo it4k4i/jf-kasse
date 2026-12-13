@@ -116,9 +116,14 @@
     $("#adminBanner").hidden = !adminMode;
     if (adminMode) return renderEditor(root);
     const frag = document.createDocumentFragment();
+    const beside = new Map(currentCategories().map((c) => [c.category, c.beside]));
+    let row = null;
 
     for (const cat of menu) {
       const sec = el("section", "cat");
+      sec.dataset.category = cat.category;
+      if (!row || !beside.get(cat.category)) frag.append(row = el("div", "cat-row"));
+      row.append(sec);
       sec.append(el("h2", null, cat.category));
       const grid = el("div", "grid");
       for (const { id } of cat.items) {
@@ -133,7 +138,6 @@
         }));
       }
       sec.append(grid);
-      frag.append(sec);
     }
 
     const sec = el("section", "cat");
@@ -147,7 +151,8 @@
       qty: state.returns,
     }));
     sec.append(grid);
-    frag.append(sec);
+    frag.append(row = el("div", "cat-row"));
+    row.append(sec);
 
     root.replaceChildren(frag);
     $("#overrideBanner").hidden = activeOverrides().length === 0;
@@ -709,6 +714,8 @@
 
   const catalogItem = (id) => catalog && catalog.items.find((i) => i.id === id);
   const currentLayout = () => (catalog && currentEvent ? Core.layoutOf(catalog, currentEvent.id) : []);
+  // Kategorien nebeneinander (Tablet) des aktuellen Events
+  const currentCategories = () => (catalog && currentEvent ? Core.categoriesOf(catalog, currentEvent.id) : []);
 
   function moveButton(label, attrs, aria) {
     const b = el("button", "move", label);
@@ -735,9 +742,13 @@
     return wrap;
   }
 
-  function editorHeading(category) {
+  function editorHeading(category, first) {
     const h = el("h2");
-    h.append(el("span", "cat-name", category),
+    const grip = moveButton("⠿", { drag: category }, `Kategorie ${category} ziehen`);
+    grip.classList.add("grip");
+    h.append(grip, el("span", "cat-name", category));
+    if (!first) h.append(moveButton("⇆", { beside: category }, `Kategorie ${category} neben die vorherige`));
+    h.append(
       moveButton("▲", { catMove: "-1", cat: category }, `Kategorie ${category} nach oben`),
       moveButton("▼", { catMove: "1", cat: category }, `Kategorie ${category} nach unten`));
     return h;
@@ -748,13 +759,19 @@
     if (!catalog) frag.append(el("p", "muted", "Die Datenbank kennt noch keine Events – bitte supabase/schema.sql in Supabase ausführen."));
     else if (!currentEvent) frag.append(el("p", "muted", "Kein Event gewählt – über „Events“ eins wählen oder anlegen."));
     const layout = currentLayout().filter((l) => catalogItem(l.item_id));
-    for (const [category, list] of groupLayout(layout)) {
-      const sec = el("section", "cat");
-      const grid = el("div", "grid");
-      for (const entry of list) grid.append(editorTile(entry));
-      sec.append(editorHeading(category), grid);
-      frag.append(sec);
-    }
+    const groups = groupLayout(layout);
+    Core.categoryRows(layout, currentCategories()).forEach((cats, r) => {
+      const row = el("div", "cat-row");
+      cats.forEach((category, i) => {
+        const sec = el("section", "cat");
+        sec.dataset.category = category;
+        const grid = el("div", "grid");
+        for (const entry of groups.get(category)) grid.append(editorTile(entry));
+        sec.append(editorHeading(category, r === 0 && i === 0), grid);
+        row.append(sec);
+      });
+      frag.append(row);
+    });
     root.replaceChildren(frag);
     $("#newItemBtn").hidden = $("#pickItemBtn").hidden = !currentEvent;
     $("#eventsBtn").hidden = !catalog;   // ältere Datenbank: nichts zu bearbeiten
@@ -776,6 +793,8 @@
     if (m) return moveTile(m.dataset.id, Number(m.dataset.move));
     const c = e.target.closest("button[data-cat-move]");
     if (c) return changeLayout(Core.moveCategory(currentLayout(), c.dataset.cat, Number(c.dataset.catMove)));
+    const b = e.target.closest("button[data-beside]");
+    if (b) return changeLayout(currentLayout(), Core.toggleBeside(currentLayout(), currentCategories(), b.dataset.beside));
     const t = e.target.closest(".tile");
     if (t) openItemDialog(t.dataset.id);
   }
@@ -789,10 +808,67 @@
     if (index >= 0) changeLayout(Core.moveItem(layout, id, entry.category, index));
   }
 
-  /** Nur speichern, wenn sich wirklich etwas geändert hat */
-  function changeLayout(layout) {
-    if (JSON.stringify(layout) !== JSON.stringify(currentLayout())) saveLayout(layout);
+  /** Nur speichern, wenn sich wirklich etwas geändert hat (Kacheln oder Kategorien) */
+  function changeLayout(layout, categories = currentCategories()) {
+    const next = JSON.stringify([layout, Core.categoriesFor(layout, categories)]);
+    if (next !== JSON.stringify([currentLayout(), currentCategories()])) saveLayout(layout, categories);
   }
+
+  /* --- Kategorien ziehen (Griff ⠿): links/rechts = in die Zeile, oben/unten = eigene Zeile --- */
+
+  let dragging = null;
+
+  /** Ziel-Kategorie und Bereich unter dem Finger/Zeiger */
+  function dropTarget(x, y) {
+    const hit = document.elementFromPoint(x, y);
+    const sec = hit && hit.closest("#menu section.cat[data-category]");
+    if (!sec) return null;
+    const r = sec.getBoundingClientRect();
+    const fx = (x - r.left) / r.width;
+    const where = fx < 0.25 ? "left" : fx > 0.75 ? "right" : y - r.top < r.height / 2 ? "above" : "below";
+    return { sec, category: sec.dataset.category, where };
+  }
+
+  /** Markierungen entfernen – über die aktuelle Ansicht, sie kann inzwischen neu gezeichnet sein */
+  function clearDragMarks() {
+    for (const s of document.querySelectorAll("#menu .drop, #menu .dragging")) {
+      s.classList.remove("drop", "left", "right", "above", "below", "dragging");
+    }
+  }
+
+  function markDrop(target) {
+    for (const s of document.querySelectorAll("#menu .drop")) s.classList.remove("drop", "left", "right", "above", "below");
+    if (target && target.category !== dragging) target.sec.classList.add("drop", target.where);
+  }
+
+  function dragStart(e) {
+    const grip = e.target.closest("button[data-drag]");
+    if (!grip || !adminMode) return;
+    e.preventDefault();
+    grip.setPointerCapture(e.pointerId);
+    dragging = grip.dataset.drag;
+    grip.closest("section.cat").classList.add("dragging");
+  }
+
+  function dragMove(e) {
+    if (dragging) markDrop(dropTarget(e.clientX, e.clientY));
+  }
+
+  function dragEnd(e) {
+    if (!dragging) return;
+    const target = e.type === "pointerup" ? dropTarget(e.clientX, e.clientY) : null;
+    clearDragMarks();
+    const category = dragging;
+    dragging = null;
+    if (!target || target.category === category) return;
+    const r = Core.placeCategory(currentLayout(), currentCategories(), category, target.category, target.where);
+    changeLayout(r.layout, r.categories);
+  }
+
+  $("#menu").addEventListener("pointerdown", dragStart);
+  $("#menu").addEventListener("pointermove", dragMove);
+  $("#menu").addEventListener("pointerup", dragEnd);
+  $("#menu").addEventListener("pointercancel", dragEnd);
 
   /* --- Artikel-Dialog --- */
 
@@ -1021,7 +1097,9 @@
     return true;
   }
 
-  const saveLayout = (layout) => commit("layout", { event_id: currentEvent.id, layout });
+  // Kategorien nebeneinander immer mitspeichern – sonst setzt jede Kachel-Bewegung sie zurück
+  const saveLayout = (layout, categories = currentCategories()) =>
+    commit("layout", { event_id: currentEvent.id, layout, categories: Core.categoriesFor(layout, categories) });
 
   function showAdminError(msg) {
     $("#adminError").textContent = msg || "";

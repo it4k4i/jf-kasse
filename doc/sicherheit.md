@@ -4,7 +4,7 @@
 |---|---|
 | Passwort | Nur als **PBKDF2-SHA256-Hash** mit zufälligem Salt (neu bei jedem Deploy) in der Seite, nie im Klartext, nicht im Repo |
 | Datenbank-Zugriff | Row Level Security: Preisliste nur lesbar; Verkäufe nur von den Rollen `kasse`/`admin` eintragbar, Auswertung nur für `admin`; niemand kann über die API lesen, ändern oder löschen |
-| Events | `anon` und `kasse` lesen nur **aktive** Artikel, **aktive** Events und die Anordnung (`event_items`) aktiver Events. Direktes Schreiben in `menu_items`, `events` und `event_items` ist für alle Clients gesperrt, auch für `admin` |
+| Events | `anon` und `kasse` lesen nur **aktive** Artikel, **aktive** Events und die Anordnung (`event_items`, `event_categories`) aktiver Events. Direktes Schreiben in `menu_items`, `events`, `event_items` und `event_categories` ist für alle Clients gesperrt, auch für `admin` |
 | Bearbeiten (Admin) | Nur über die Datenbank-Funktionen `kasse_admin_save_item`, `kasse_admin_save_event`, `kasse_admin_save_layout` und `kasse_admin_catalog` (`security definer`). Jede prüft zuerst die Rolle `admin`, nimmt nur typisierte Parameter und prüft die Anordnung streng (Aufbau, Länge, Werte). Zeitpunkte mehr als einen Tag in der Zukunft werden abgelehnt, ältere oder doppelte Änderungen ignoriert |
 | SQL-Injection | Keine selbst gebauten SQL-Abfragen; jede Eingabe wird zusätzlich durch strenge CHECK-Constraints und einen Trigger in der Datenbank geprüft |
 | Gefälschte Daten | `user_id` und `received_at` setzt der Server; Zeitstempel, Mengen, Preise und Felder werden streng geprüft |

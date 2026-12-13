@@ -65,6 +65,8 @@ class FakeSupabase:
         self.pfand_cents = 100
         self.events = []           # leer = keine Events → Kasse wie bisher
         self.event_items = []
+        self.event_categories = []      # Kategorien nebeneinander (Tablet)
+        self.categories_missing = False # Schema ohne Tabelle event_categories
         self.events_missing = False     # altes Schema ohne Tabelle events
         self.sales = {}            # id → Verkauf (wie DB mit Primärschlüssel)
         self.requests = []         # (method, path, headers, body)
@@ -163,6 +165,11 @@ class FakeSupabase:
                 return self._json(route, 200, [{k: e[k] for k in cols} for e in self.events if e.get("active", True)])
             active = {e["id"] for e in self.events if e.get("active", True)}
             return self._json(route, 200, [x for x in self.event_items if x["event_id"] in active])
+        if url.path == "/rest/v1/event_categories" and req.method == "GET":
+            if self.events_missing or self.categories_missing:
+                return self._json(route, 404, {"code": "42P01", "message": "relation does not exist"})
+            active = {e["id"] for e in self.events if e.get("active", True)}
+            return self._json(route, 200, [x for x in self.event_categories if x["event_id"] in active])
         if url.path == "/rest/v1/settings" and req.method == "GET":
             return self._json(route, 200, [{"key": "pfand_cents", "value": self.pfand_cents}])
 
@@ -230,6 +237,7 @@ class FakeSupabase:
         "save_layout": {"p_event_id": str, "p_layout": list, "p_changed_at": str},
         "catalog": {},
     }
+    ADMIN_OPTIONAL = {"save_layout": {"p_categories": list}}   # ältere Geräte senden es nicht
 
     def _admin(self, route, name, req, body):
         tok = req.headers.get("authorization", "").removeprefix("Bearer ")
@@ -244,7 +252,9 @@ class FakeSupabase:
         params = json.loads(body)
         # Nur genau die gebundenen Parameter, mit dem richtigen Typ
         spec = self.ADMIN_PARAMS[name]
-        assert set(params) == set(spec), params
+        optional = {k: t for k, t in self.ADMIN_OPTIONAL.get(name, {}).items() if k in params}
+        assert set(params) == set(spec) | set(optional), params
+        spec = {**spec, **optional}
         for k, typ in spec.items():
             assert isinstance(params[k], typ) and not (typ is int and isinstance(params[k], bool)), (k, params[k])
         if name == "catalog":
@@ -252,7 +262,7 @@ class FakeSupabase:
                 return self._json(route, 404, {"code": "PGRST202", "message": "function not found"})
             return self._json(route, 200, {
                 "items": [{"active": True, **r} for r in self.rows],
-                "events": self.events, "event_items": self.event_items})
+                "events": self.events, "event_items": self.event_items, "event_categories": self.event_categories})
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", params["p_changed_at"]), params
         self.admin_calls.append((name, params))
         if self.admin_fail_status:
@@ -293,6 +303,10 @@ class FakeSupabase:
             assert any(r["id"] == entry["item_id"] for r in self.rows), entry
         self.event_items = [x for x in self.event_items if x["event_id"] != ev["id"]] + [
             {"event_id": ev["id"], **entry} for entry in p["p_layout"]]
+        for c in p.get("p_categories", []):
+            assert set(c) == {"category", "beside"} and isinstance(c["beside"], bool), c
+        self.event_categories = [x for x in self.event_categories if x["event_id"] != ev["id"]] + [
+            {"event_id": ev["id"], **c} for c in p.get("p_categories", [])]
         ev["layout_changed_at"] = p["p_changed_at"]
         return True
 

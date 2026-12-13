@@ -173,7 +173,14 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 }
 
 /* ---------- Menu tiles ---------- */
-.cat + .cat { margin-top: 1.1rem; }
+.cat-row { display: flex; flex-direction: column; gap: 1.1rem; }
+.cat-row + .cat-row { margin-top: 1.1rem; }
+.cat-row > .cat { min-width: 0; }
+/* Tablet/Desktop: Kategorien einer Zeile nebeneinander (im Editor festgelegt) */
+@media (min-width: 821px) {
+  .cat-row { flex-direction: row; align-items: flex-start; gap: 1.5rem; }
+  .cat-row > .cat { flex: 1 1 0; }
+}
 .cat h2 {
   margin: 0 0 .5rem;
   font-size: .85rem; text-transform: uppercase; letter-spacing: .06em;
@@ -232,6 +239,13 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .cat h2 { display: flex; align-items: center; gap: .4rem; }
 .cat h2 .cat-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .cat h2 .move { min-height: 36px; text-transform: none; }
+.cat h2 .grip { cursor: grab; touch-action: none; }
+.cat.dragging { opacity: .5; }
+.cat.drop { border-radius: 12px; }
+.cat.drop.left { box-shadow: inset 5px 0 0 var(--accent, #3b82f6); }
+.cat.drop.right { box-shadow: inset -5px 0 0 var(--accent, #3b82f6); }
+.cat.drop.above { box-shadow: inset 0 5px 0 var(--accent, #3b82f6); }
+.cat.drop.below { box-shadow: inset 0 -5px 0 var(--accent, #3b82f6); }
 
 /* ---------- Cart ---------- */
 .cart {

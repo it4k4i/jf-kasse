@@ -372,7 +372,7 @@
       const res = await request("/rest/v1/rpc/kasse_admin_catalog", { method: "POST", token, body: {} });
       if (!res.ok) return null;
       const c = await res.json();
-      return Core.validateCatalog(isPlain(c) ? { items: c.items, events: c.events, eventItems: c.event_items } : null);
+      return Core.validateCatalog(isPlain(c) ? { items: c.items, events: c.events, eventItems: c.event_items, eventCategories: c.event_categories } : null);
     } catch {
       return null;
     }
@@ -388,11 +388,12 @@
   async function fetchMenu() {
     if (!enabled) return null;
     try {
-      const [r1, r2, r3, r4] = await Promise.all([
+      const [r1, r2, r3, r4, r5] = await Promise.all([
         request("/rest/v1/menu_items?select=id,category,name,note,price_cents,pfand,sort&active=is.true&order=sort.asc,name.asc"),
         request("/rest/v1/settings?select=key,value&key=eq.pfand_cents"),
         request("/rest/v1/events?select=id,name,subtitle,active"),
         request("/rest/v1/event_items?select=event_id,item_id,category,sort"),
+        request("/rest/v1/event_categories?select=event_id,category,beside"),
       ]);
       if (!r1.ok) throw new Error(`HTTP ${r1.status}`);
       const rows = await r1.json();
@@ -400,7 +401,11 @@
       if (!menu) return null; // leere/ungültige Liste → lokale behalten
       // Ältere Datenbank ohne Events → Kasse wie bisher (catalog = null)
       const publicCatalog = r3.ok && r4.ok && Array.isArray(rows)
-        ? Core.validateCatalog({ items: rows, events: await r3.json(), eventItems: await r4.json() })
+        ? Core.validateCatalog({
+          items: rows, events: await r3.json(), eventItems: await r4.json(),
+          // Ohne Tabelle event_categories (Schema nicht aktuell) steht alles untereinander
+          eventCategories: r5.ok ? await r5.json() : [],
+        })
         : null;
       const catalog = withPendingChanges((await fetchAdminCatalog()) || publicCatalog);
       let pfandCents = null;
