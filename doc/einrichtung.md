@@ -9,13 +9,13 @@ Ohne Supabase läuft die Kasse mit der Preisliste aus `items.js` und speichert n
 | Benutzer | darf |
 |---|---|
 | `kasse` | abrechnen |
-| `admin` | abrechnen **und** die Auswertung sehen |
+| `admin` | abrechnen, die Auswertung sehen **und** in der Kasse Artikel, Events und Anordnung bearbeiten |
 
 **Einrichtung:**
 
 1. Auf [supabase.com](https://supabase.com) ein neues Projekt anlegen, Region **Central EU (Frankfurt)**.
 2. **SQL Editor:** den Inhalt von [`supabase/schema.sql`](../supabase/schema.sql) einfügen und ausführen.
-3. In [`supabase/seed.sql`](../supabase/seed.sql) ganz unten die beiden E-Mails anpassen (klein geschrieben), dann ebenfalls ausführen.
+3. In [`supabase/seed.sql`](../supabase/seed.sql) ganz unten die beiden E-Mails anpassen (klein geschrieben), dann ebenfalls ausführen. Das legt die Artikel und das Event `weihnachtsmarkt` mit allen aktiven Artikeln an ([Events](events.md)). Name und Untertitel des Events lassen sich vorher in `seed.sql` oder später in der Kasse anpassen.
    Die Adressen brauchen kein echtes Postfach, weil Supabase ihnen nie schreibt. Am besten eine Domain nehmen, die dir gehört, z. B. `kasse@feuerwehr-beispiel.de` und `admin@feuerwehr-beispiel.de`.
 4. **Authentication → Users → Add user:** beide Benutzer mit genau diesen E-Mails anlegen, jeweils mit „Auto Confirm“:
    - `kasse`: **Passwort = `KASSE_PASSWORD`**, also dasselbe wie das Sperr-Passwort der Kasse. Dann meldet sich die Kasse nach der PIN-Eingabe automatisch an.
@@ -32,7 +32,29 @@ Ohne Supabase läuft die Kasse mit der Preisliste aus `items.js` und speichert n
 update kasse_private.users set role = 'admin' where email = 'kasse@feuerwehr-beispiel.de';
 ```
 
-> Kostenloser Tarif: Supabase pausiert Projekte nach etwa einer Woche ohne Nutzung. Die Daten bleiben erhalten, du bekommst vorher eine Warn-Mail. **Am Tag vor dem Markt** im Dashboard prüfen und gegebenenfalls „Resume project“ klicken. Die Kasse läuft auch bei pausiertem Projekt weiter und sendet die Verkäufe später nach.
+> Kostenloser Tarif: Supabase pausiert Projekte nach etwa einer Woche ohne Nutzung. Die Daten bleiben erhalten, du bekommst vorher eine Warn-Mail. **Am Tag vor der Veranstaltung** im Dashboard prüfen und gegebenenfalls „Resume project“ klicken. Die Kasse läuft auch bei pausiertem Projekt weiter und sendet die Verkäufe später nach.
+
+### Bestehende Installation aktualisieren (Events)
+
+Seit Version 3 gibt es **Events**: Die Artikel stehen weiter in `menu_items` (Preis, Pfand, Name), Überschrift und Reihenfolge der Kacheln kommen pro Event aus `event_items`. Details: [Events](events.md).
+
+1. **SQL Editor:** [`supabase/schema.sql`](../supabase/schema.sql) **erneut komplett ausführen**. Das Skript ist wiederholbar: Vorhandene Tabellen und Daten bleiben, neu kommen die Tabellen `events` und `event_items`, die Spalte `sales.event_id` und die Admin-Funktionen.
+2. **Ein Event anlegen**, auf einem der beiden Wege:
+   - [`supabase/seed.sql`](../supabase/seed.sql) erneut ausführen. Es legt das Event `weihnachtsmarkt` mit allen aktiven Artikeln an, eine schon vorhandene Anordnung bleibt erhalten. ⚠️ `seed.sql` setzt aber auch **Preise, Namen und Pfand** der mitgelieferten Artikel sowie den Pfandbetrag auf die Werte aus der Datei zurück. Wer Preise in Supabase geändert hat, nimmt besser den zweiten Weg.
+   - Oder nur das Event anlegen und alle aktiven Artikel mit ihrer bisherigen Überschrift und Reihenfolge übernehmen:
+
+     ```sql
+     insert into public.events (id, name, subtitle)
+     values ('weihnachtsmarkt', 'Jugendfeuerwehr Weihnachtsmarkt', 'Feuerwehr Beispielstadt')
+     on conflict (id) do nothing;
+     insert into public.event_items (event_id, item_id, category, sort)
+       select 'weihnachtsmarkt', id, category, sort from public.menu_items where active
+     on conflict do nothing;
+     ```
+
+3. Fertig. Die Geräte holen die Events beim nächsten Laden der Preisliste.
+
+Ohne Schritt 2 läuft die Kasse wie bisher: Ohne Events in der Datenbank nimmt sie die Preisliste aus `menu_items` und den Titel aus `items.js`. Ältere App-Versionen funktionieren mit dem neuen Schema weiter, ihre Verkäufe haben dann kein Event.
 
 ## 2. GitHub
 
@@ -69,6 +91,7 @@ Schlägt ein Test fehl, geht nichts online.
 3. Einen Gerätenamen vergeben, z. B. „Tablet Theke“.
 4. Optional: „Zum Startbildschirm hinzufügen“.
 5. Einmal mit Internet laden. Danach läuft die Kasse auch offline.
+6. Sind mehrere Events aktiv, das Event dieses Geräts wählen ([Bedienung](bedienung.md#event-wählen)).
 
 ---
 
