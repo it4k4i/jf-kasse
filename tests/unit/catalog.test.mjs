@@ -194,3 +194,72 @@ test("adminOpRequest: übersetzt in die typisierten Datenbank-Funktionen", () =>
     body: { p_event_id: "fest", p_layout: layout, p_changed_at: "2026-12-10T10:00:00.000Z" },
   });
 });
+
+/* ---------------- Anordnungs-Editor ---------------- */
+
+const L = (...rows) => rows.map(([item_id, category, sort]) => ({ item_id, category, sort }));
+const shape = (layout) => layout.map((l) => `${l.category}:${l.item_id}`);
+
+test("layoutOf: Anordnung eines Events, sortiert und durchnummeriert", () => {
+  assert.deepEqual(Core.layoutOf(Core.validateCatalog(catalog()), "sommerfest"),
+    L(["gluehwein", "Getränke", 10], ["wurst", "Essen", 20]));
+});
+
+test("layoutOf: Kategorien bleiben zusammen, auch wenn die Sortierung springt", () => {
+  const c = Core.validateCatalog(catalog());
+  c.eventItems.push({ event_id: "sommerfest", item_id: "punsch", category: "Getränke", sort: 99 });
+  assert.deepEqual(shape(Core.layoutOf(c, "sommerfest")), ["Getränke:gluehwein", "Getränke:punsch", "Essen:wurst"]);
+});
+
+test("moveItem: innerhalb einer Kategorie nach vorne", () => {
+  const layout = L(["a", "X", 10], ["b", "X", 20], ["c", "X", 30]);
+  assert.deepEqual(Core.moveItem(layout, "c", "X", 0), L(["c", "X", 10], ["a", "X", 20], ["b", "X", 30]));
+});
+
+test("moveItem: in eine andere Kategorie an eine Position", () => {
+  const layout = L(["a", "X", 10], ["b", "X", 20], ["c", "Y", 30]);
+  assert.deepEqual(shape(Core.moveItem(layout, "a", "Y", 1)), ["X:b", "Y:c", "Y:a"]);
+});
+
+test("moveItem: in eine neue Kategorie (landet am Ende)", () => {
+  assert.deepEqual(shape(Core.moveItem(L(["a", "X", 10], ["b", "X", 20]), "a", "Neu", 0)), ["X:b", "Neu:a"]);
+});
+
+test("moveItem: Position wird begrenzt, Eingabe bleibt unverändert", () => {
+  const layout = L(["a", "X", 10], ["b", "X", 20]);
+  assert.deepEqual(shape(Core.moveItem(layout, "a", "X", 99)), ["X:b", "X:a"]);
+  assert.deepEqual(shape(Core.moveItem(layout, "a", "X", -5)), ["X:a", "X:b"]);
+  assert.deepEqual(shape(layout), ["X:a", "X:b"]);
+});
+
+test("moveItem: unbekannter Artikel ändert nichts", () => {
+  const layout = L(["a", "X", 10]);
+  assert.deepEqual(Core.moveItem(layout, "zz", "X", 0), layout);
+});
+
+test("moveCategory: ganze Kategorie nach vorne/hinten", () => {
+  const layout = L(["a", "X", 10], ["b", "Y", 20], ["c", "Y", 30], ["d", "Z", 40]);
+  assert.deepEqual(shape(Core.moveCategory(layout, "Y", -1)), ["Y:b", "Y:c", "X:a", "Z:d"]);
+  assert.deepEqual(shape(Core.moveCategory(layout, "Y", 1)), ["X:a", "Z:d", "Y:b", "Y:c"]);
+  assert.deepEqual(shape(Core.moveCategory(layout, "X", -1)), shape(layout), "schon ganz vorne");
+  assert.deepEqual(shape(Core.moveCategory(layout, "Q", 1)), shape(layout), "unbekannt");
+});
+
+test("addToLayout / removeFromLayout: Artikel ins Event aufnehmen und entfernen", () => {
+  let layout = L(["a", "X", 10]);
+  layout = Core.addToLayout(layout, "b", "X");
+  assert.deepEqual(layout, L(["a", "X", 10], ["b", "X", 20]));
+  assert.deepEqual(Core.addToLayout(layout, "a", "Y"), layout, "schon drin");
+  assert.deepEqual(Core.removeFromLayout(layout, "a"), L(["b", "X", 10]));
+});
+
+test("slugify: ID aus dem Namen, eindeutig", () => {
+  assert.equal(Core.slugify("Weißer Glühwein (0,2 l)", []), "weisser-gluehwein-0-2-l");
+  assert.equal(Core.slugify("Bratwurst", ["bratwurst", "bratwurst-2"]), "bratwurst-3");
+  assert.equal(Core.slugify("<script>", []), "script");
+  assert.equal(Core.slugify("€€€", []), "artikel");
+  assert.match(Core.slugify("x".repeat(80), []), /^x{1,40}$/);
+  const second = Core.slugify("x".repeat(80), ["x".repeat(40)]);
+  assert.match(second, /^x+-2$/);
+  assert.ok(second.length <= 40, "höchstens 40 Zeichen wie in der Datenbank");
+});

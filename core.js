@@ -196,13 +196,11 @@
     const entries = catalog.eventItems
       .filter((x) => x.event_id === eventId && items.has(x.item_id))
       .sort((a, b) => a.sort - b.sort || items.get(a.item_id).name.localeCompare(items.get(b.item_id).name));
-    const cats = new Map();
-    for (const x of entries) {
+    const toMenuItem = (x) => {
       const it = items.get(x.item_id);
-      if (!cats.has(x.category)) cats.set(x.category, []);
-      cats.get(x.category).push({ id: it.id, name: it.name, note: it.note, price: it.price_cents / 100, pfand: it.pfand });
-    }
-    return validateMenu([...cats].map(([category, list]) => ({ category, items: list })));
+      return { id: it.id, name: it.name, note: it.note, price: it.price_cents / 100, pfand: it.pfand };
+    };
+    return validateMenu(groupByCategory(entries).map(([category, list]) => ({ category, items: list.map(toMenuItem) })));
   }
 
   /* ---------- Admin-Änderungen (offline-fähig) ----------
@@ -295,6 +293,76 @@
       return rpc("event", { p_id: ev.id, p_name: ev.name, p_subtitle: ev.subtitle, p_active: ev.active });
     }
     return rpc("layout", { p_event_id: op.event_id, p_layout: op.layout });
+  }
+
+  /* ---------- Anordnungs-Editor ----------
+   * Eine Anordnung ist [{item_id, category, sort}]. Alle Funktionen geben eine
+   * neue Liste zurück: Kategorien stehen zusammen, sort = 10, 20, 30, …
+   */
+  function groupByCategory(rows) {
+    const cats = new Map();
+    for (const r of rows) {
+      if (!cats.has(r.category)) cats.set(r.category, []);
+      cats.get(r.category).push(r);
+    }
+    return [...cats];
+  }
+
+  const normalizeLayout = (rows) => groupByCategory(rows)
+    .flatMap(([, list]) => list)
+    .map((r, i) => ({ item_id: r.item_id, category: r.category, sort: (i + 1) * 10 }));
+
+  function layoutOf(catalog, eventId) {
+    return normalizeLayout(catalog.eventItems.filter((x) => x.event_id === eventId).sort((a, b) => a.sort - b.sort));
+  }
+
+  /** Artikel an Position index (innerhalb der Kategorie) verschieben; neue Kategorie → ans Ende */
+  function moveItem(layout, itemId, category, index) {
+    const moving = layout.find((l) => l.item_id === itemId);
+    if (!moving) return layout;
+    const rest = layout.filter((l) => l !== moving);
+    const inCat = rest.filter((l) => l.category === category);
+    const i = Math.max(0, Math.min(index, inCat.length));
+    let pos;
+    if (!inCat.length) pos = rest.length;
+    else if (i < inCat.length) pos = rest.indexOf(inCat[i]);
+    else pos = rest.indexOf(inCat[inCat.length - 1]) + 1;
+    rest.splice(pos, 0, { ...moving, category });
+    return normalizeLayout(rest);
+  }
+
+  /** Ganze Kategorie um delta Plätze verschieben (−1 = nach vorne) */
+  function moveCategory(layout, category, delta) {
+    const groups = groupByCategory(layout);
+    const i = groups.findIndex(([c]) => c === category);
+    const j = i + delta;
+    if (i < 0 || j < 0 || j >= groups.length) return layout;
+    [groups[i], groups[j]] = [groups[j], groups[i]];
+    return normalizeLayout(groups.flatMap(([, list]) => list));
+  }
+
+  function addToLayout(layout, itemId, category) {
+    if (layout.some((l) => l.item_id === itemId)) return layout;
+    return moveItem([...layout, { item_id: itemId, category, sort: 0 }], itemId, category, Infinity);
+  }
+
+  function removeFromLayout(layout, itemId) {
+    return normalizeLayout(layout.filter((l) => l.item_id !== itemId));
+  }
+
+  /** Name → eindeutige ID (a-z, 0-9, -), z. B. "Weißer Glühwein" → "weisser-gluehwein" */
+  function slugify(name, existing) {
+    const trimDash = (v) => v.replace(/^-+|-+$/g, "");
+    const base = trimDash(trimDash(String(name).toLowerCase()
+      .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
+      .normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")).slice(0, 40)) || "artikel";
+    const taken = new Set(existing);
+    if (!taken.has(base)) return base;
+    for (let n = 2; ; n++) {
+      const id = `${trimDash(base.slice(0, 40 - String(n).length - 1))}-${n}`;
+      if (!taken.has(id)) return id;
+    }
   }
 
   function validatePfandCents(v) {
@@ -560,6 +628,7 @@
     previewName, storagePrefix, loginDomain, sanitizeUsername, loginEmail, sanitizeDecimal, sanitizeDigits, parseGiven, centsToInput, validDate, reportParams, autoBucket, inWindow, timelineBuckets, isoDate, csvField,
     LIMITS, cleanText, toCents, parseEuro, validateMenu, menuFromRows, validatePfandCents,
     validateCatalog, activeEvents, menuForEvent, adminOp, validateAdminOp, applyAdminOp, adminOpRequest,
+    layoutOf, moveItem, moveCategory, addToLayout, removeFromLayout, slugify,
     cleanDeviceName, computeTotals, uuid, buildSale, validateSale, validSupabaseUrl,
   };
 });
