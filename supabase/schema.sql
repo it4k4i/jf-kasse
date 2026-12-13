@@ -126,10 +126,32 @@ create table if not exists public.event_items (
   primary key (event_id, item_id)
 );
 
+-- Tablet: Kategorie steht neben der vorherigen (statt darunter). Fehlt ein
+-- Eintrag, steht die Kategorie in einer neuen Zeile.
+create table if not exists public.event_categories (
+  event_id text not null references public.events (id) on delete cascade,
+  category text not null check (char_length(btrim(category)) between 1 and 40),
+  beside   boolean not null default false,
+  primary key (event_id, category)
+);
+
 create table if not exists public.settings (
   key   text primary key check (key ~ '^[a-z_]{1,40}$'),
   value jsonb not null
 );
+
+-- Ist e ein JSON-Objekt mit genau diesen Feldern (alphabetisch angegeben)?
+create or replace function kasse_private.exact_keys(e jsonb, keys text[])
+returns boolean
+language sql
+immutable
+set search_path = ''
+as $$
+  select jsonb_typeof(e) = 'object'
+     and (select array_agg(k order by k) from jsonb_object_keys(e) k) is not distinct from keys
+$$;
+revoke all on function kasse_private.exact_keys(jsonb, text[]) from public, anon;
+grant execute on function kasse_private.exact_keys(jsonb, text[]) to authenticated;
 
 -- ---------------------------------------------------------------------
 -- Prüfung der Artikelzeilen eines Verkaufs (strikt, reihenfolgesicher)
@@ -146,12 +168,8 @@ begin
   if items is null or jsonb_typeof(items) <> 'array' then return false; end if;
   if jsonb_array_length(items) > 50 then return false; end if;
   for e in select value from jsonb_array_elements(items) loop
-    if jsonb_typeof(e) <> 'object' then return false; end if;
     -- genau diese vier Felder, nichts anderes
-    if (select array_agg(k order by k) from jsonb_object_keys(e) k)
-       is distinct from array['item_id','name','price_cents','qty'] then
-      return false;
-    end if;
+    if not kasse_private.exact_keys(e, array['item_id','name','price_cents','qty']) then return false; end if;
     if jsonb_typeof(e->'item_id') <> 'string' or (e->>'item_id') !~ '^[a-z0-9-]{1,40}$' then return false; end if;
     if jsonb_typeof(e->'name') <> 'string' or char_length(e->>'name') not between 1 and 60 then return false; end if;
     if jsonb_typeof(e->'qty') <> 'number' or (e->>'qty') !~ '^[0-9]{1,3}$' then return false; end if;
@@ -225,12 +243,14 @@ alter table public.menu_items enable row level security;
 alter table public.settings   enable row level security;
 alter table public.events      enable row level security;
 alter table public.event_items enable row level security;
+alter table public.event_categories enable row level security;
 alter table public.sales      enable row level security;
 
-revoke all on public.menu_items, public.settings, public.sales, public.events, public.event_items
-  from public, anon, authenticated;
+revoke all on public.menu_items, public.settings, public.sales, public.events, public.event_items,
+  public.event_categories from public, anon, authenticated;
 
-grant select on public.menu_items, public.settings, public.events, public.event_items to anon, authenticated;
+grant select on public.menu_items, public.settings, public.events, public.event_items, public.event_categories
+  to anon, authenticated;
 -- Nur diese Spalten darf der Client setzen (user_id/received_at nicht)
 grant insert (id, sold_at, device, items, pfand_count, returns_count, pfand_cents, total_cents, event_id)
   on public.sales to authenticated;
@@ -247,6 +267,11 @@ create policy "events: aktive Events lesen" on public.events
 
 drop policy if exists "event_items: Anordnung aktiver Events lesen" on public.event_items;
 create policy "event_items: Anordnung aktiver Events lesen" on public.event_items
+  for select to anon, authenticated
+  using (exists (select 1 from public.events e where e.id = event_id and e.active));
+
+drop policy if exists "event_categories: aktiver Events lesen" on public.event_categories;
+create policy "event_categories: aktiver Events lesen" on public.event_categories
   for select to anon, authenticated
   using (exists (select 1 from public.events e where e.id = event_id and e.active));
 
@@ -355,11 +380,7 @@ begin
     return false;
   end if;
   for e in select value from jsonb_array_elements(layout) loop
-    if jsonb_typeof(e) <> 'object' then return false; end if;
-    if (select array_agg(k order by k) from jsonb_object_keys(e) k)
-       is distinct from array['category','item_id','sort'] then
-      return false;
-    end if;
+    if not kasse_private.exact_keys(e, array['category','item_id','sort']) then return false; end if;
     if jsonb_typeof(e->'item_id') <> 'string' or jsonb_typeof(e->'category') <> 'string' then return false; end if;
     if jsonb_typeof(e->'sort') <> 'number' or (e->>'sort') !~ '^[0-9]{1,6}$' then return false; end if;
   end loop;
@@ -369,10 +390,36 @@ $$;
 revoke all on function kasse_private.valid_layout(jsonb) from public, anon;
 grant execute on function kasse_private.valid_layout(jsonb) to authenticated;
 
+-- Strikte Prüfung der Kategorie-Anordnung: [{"category", "beside"}, …]
+create or replace function kasse_private.valid_categories(categories jsonb)
+returns boolean
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  e jsonb;
+begin
+  if categories is null or jsonb_typeof(categories) <> 'array' or jsonb_array_length(categories) > 100 then
+    return false;
+  end if;
+  for e in select value from jsonb_array_elements(categories) loop
+    if not kasse_private.exact_keys(e, array['beside','category']) then return false; end if;
+    if jsonb_typeof(e->'category') <> 'string' or jsonb_typeof(e->'beside') <> 'boolean' then return false; end if;
+  end loop;
+  return true;
+end
+$$;
+revoke all on function kasse_private.valid_categories(jsonb) from public, anon;
+grant execute on function kasse_private.valid_categories(jsonb) to authenticated;
+
 -- p_layout: [{"item_id": text, "category": text, "sort": int}, …] – ersetzt die
 -- komplette Anordnung des Events.
+-- p_categories: [{"category": text, "beside": bool}, …] – Kategorien nebeneinander
+-- (Tablet). Fehlt es (ältere Geräte), steht alles untereinander.
+drop function if exists public.kasse_admin_save_layout(text, jsonb, timestamptz);
 create or replace function public.kasse_admin_save_layout(
-  p_event_id text, p_layout jsonb, p_changed_at timestamptz)
+  p_event_id text, p_layout jsonb, p_changed_at timestamptz, p_categories jsonb default '[]')
 returns boolean
 language plpgsql
 security definer
@@ -386,7 +433,7 @@ begin
   if not found then
     raise exception 'unknown event' using errcode = '23503';
   end if;
-  if not kasse_private.valid_layout(p_layout) then
+  if not kasse_private.valid_layout(p_layout) or not kasse_private.valid_categories(p_categories) then
     raise exception 'invalid layout' using errcode = '22023';
   end if;
   if last_change >= p_changed_at then
@@ -397,6 +444,10 @@ begin
   insert into public.event_items (event_id, item_id, category, sort)
     select p_event_id, l.item_id, btrim(l.category), l.sort
     from jsonb_to_recordset(p_layout) as l(item_id text, category text, sort int);
+  delete from public.event_categories where event_id = p_event_id;
+  insert into public.event_categories (event_id, category, beside)
+    select p_event_id, btrim(c.category), c.beside
+    from jsonb_to_recordset(p_categories) as c(category text, beside boolean);
   update public.events set layout_changed_at = p_changed_at where id = p_event_id;
   return true;
 end
@@ -417,20 +468,21 @@ begin
   return jsonb_build_object(
     'items', coalesce((select jsonb_agg(to_jsonb(m) order by m.sort, m.name) from public.menu_items m), '[]'::jsonb),
     'events', coalesce((select jsonb_agg(to_jsonb(e) order by e.name) from public.events e), '[]'::jsonb),
-    'event_items', coalesce((select jsonb_agg(to_jsonb(x) order by x.event_id, x.sort) from public.event_items x), '[]'::jsonb));
+    'event_items', coalesce((select jsonb_agg(to_jsonb(x) order by x.event_id, x.sort) from public.event_items x), '[]'::jsonb),
+    'event_categories', coalesce((select jsonb_agg(to_jsonb(c) order by c.event_id, c.category) from public.event_categories c), '[]'::jsonb));
 end
 $$;
 
 revoke all on function
   public.kasse_admin_save_item(text, text, text, int, int, boolean, timestamptz),
   public.kasse_admin_save_event(text, text, text, boolean, timestamptz),
-  public.kasse_admin_save_layout(text, jsonb, timestamptz),
+  public.kasse_admin_save_layout(text, jsonb, timestamptz, jsonb),
   public.kasse_admin_catalog()
   from public, anon;
 grant execute on function
   public.kasse_admin_save_item(text, text, text, int, int, boolean, timestamptz),
   public.kasse_admin_save_event(text, text, text, boolean, timestamptz),
-  public.kasse_admin_save_layout(text, jsonb, timestamptz),
+  public.kasse_admin_save_layout(text, jsonb, timestamptz, jsonb),
   public.kasse_admin_catalog()
   to authenticated;
 
