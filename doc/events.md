@@ -28,7 +28,19 @@ So können **mehrere Events gleichzeitig** laufen, z. B. Weihnachtsmarkt am Glü
 
 ## Zweites Event anlegen, z. B. Sommerfest
 
-**Weg 1 – in der Kasse (Admin):** Als `admin` anmelden (Punkt oben → `admin`). Im **Bearbeitungsmodus (nur admin)** lassen sich Events anlegen, umbenennen und (de)aktivieren, Artikel anlegen und ändern und die Kacheln des Events anordnen: Artikel ins Event aufnehmen oder entfernen, innerhalb oder zwischen Überschriften verschieben, ganze Überschriften verschieben. Das klappt auch offline (siehe unten).
+**Weg 1 – in der Kasse (Admin):** Als `admin` anmelden (Punkt oben → `admin`). Oben erscheint dann der Knopf **Bearbeiten** (auf dem Handy **✎**), nur für `admin`:
+
+| Was | Wie |
+|---|---|
+| Kachel verschieben | **◀ ▶** auf der Kachel |
+| Überschrift verschieben | **▲ ▼** an der Überschrift |
+| Artikel ändern, in andere Überschrift, ausblenden | Kachel antippen → Dialog (Name, Zusatzzeile, Preis, Pfand, Überschrift inkl. **+ Neue Kategorie …**, sichtbar) |
+| Artikel aus dem Event nehmen | Kachel antippen → **Aus Event entfernen** |
+| Neuer Artikel | **+ Artikel** |
+| Vorhandenen Artikel ins Event holen (auch ausgeblendete) | **+ Vorhandener** |
+| Event anlegen, umbenennen, (de)aktivieren | **Events** oder Event-Namen oben links antippen → **+ Neues Event** (wahlweise mit der Anordnung des aktuellen Events) |
+
+Das klappt auch offline (siehe unten). Nicht gesendete Änderungen zählen im Sync-Punkt mit.
 
 **Weg 2 – im Supabase SQL Editor:**
 

@@ -192,14 +192,6 @@ class FakeSupabase:
                 data = {**data, "events": [e for e in data["events"] if e.get("event_id") == event]}
             return self._json(route, 200, data)
 
-        if url.path == "/rest/v1/rpc/kasse_admin_catalog" and req.method == "POST":
-            tok = req.headers.get("authorization", "").removeprefix("Bearer ")
-            if tok not in self.report_tokens:
-                return self._json(route, 403, {"code": "42501", "message": "not allowed"})
-            if self.events_missing:
-                return self._json(route, 404, {"code": "PGRST202", "message": "function not found"})
-            return self._json(route, 200, {"items": self.rows, "events": self.events, "event_items": self.event_items})
-
         if url.path.startswith("/rest/v1/rpc/kasse_admin_") and req.method == "POST":
             return self._admin(route, url.path.removeprefix("/rest/v1/rpc/kasse_admin_"), req, body)
 

@@ -11,7 +11,7 @@
 | Sperren | **Sperren** oben rechts |
 | Event wechseln | Oben links auf den Event-Namen tippen ([Event wählen](#event-wählen)) |
 | Auswertung | Ist ein **Admin** angemeldet (Punkt oben → als `admin` anmelden), erscheint oben der Reiter **Auswertung** (auf dem Handy 📊). Die Auswertung öffnet sich ohne zweite Anmeldung |
-| Artikel, Events, Anordnung bearbeiten | Nur als **Admin**: im **Bearbeitungsmodus (nur admin)** direkt in der Kasse, auch offline ([Events](events.md)) |
+| Artikel, Events, Anordnung bearbeiten | Nur als **Admin**: über **Bearbeiten** (✎) direkt in der Kasse, auch offline ([Events](events.md)) |
 
 **Der Punkt oben zeigt den Sync-Status:**
 

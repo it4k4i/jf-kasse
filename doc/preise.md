@@ -4,7 +4,7 @@ Es gibt vier Wege, je nach Situation:
 
 ## A) Dauerhaft für alle Geräte – als Admin in der Kasse
 
-Als `admin` anmelden (Punkt oben → `admin`) und in den **Bearbeitungsmodus (nur admin)** wechseln. Dort lassen sich Artikel anlegen und ändern (Name, Zusatzzeile, Preis, Pfand) und ausblenden. Gelöscht wird nichts, damit alte Verkäufe in der Auswertung erhalten bleiben; Ausgeblendetes lässt sich wieder einblenden. Im selben Modus ordnet man die Kacheln des gewählten Events an ([Events](events.md)).
+Als `admin` anmelden (Punkt oben → `admin`) und oben **Bearbeiten** (✎) antippen. Kachel antippen öffnet den Artikel, **+ Artikel** legt einen neuen an. Dort lassen sich Artikel anlegen und ändern (Name, Zusatzzeile, Preis, Pfand) und ausblenden. Gelöscht wird nichts, damit alte Verkäufe in der Auswertung erhalten bleiben; Ausgeblendetes lässt sich wieder einblenden. Im selben Modus ordnet man die Kacheln des gewählten Events an ([Events](events.md)).
 
 - Funktioniert **auch offline**: Die Änderung gilt sofort auf dem Gerät und wird gesendet, sobald Internet da ist. Die zuletzt gemachte Änderung gewinnt ([Konfliktregel](events.md#offline-und-gleichzeitige-änderungen)).
 - Die anderen Geräte übernehmen die Änderung beim nächsten Laden der Preisliste.
