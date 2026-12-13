@@ -68,6 +68,37 @@ select kasse_test.count_is('Kasse: sieht aktive Events', 'select count(*) from p
 select kasse_test.fails('Kasse: Event anlegen', $q$insert into public.events (id, name) values ('hack', 'x')$q$, '42501');
 select kasse_test.fails('Kasse: Anordnung ändern', $q$update public.event_items set sort = 0$q$, '42501');
 select kasse_test.fails('Kasse: Zuordnung löschen', $q$delete from public.event_items$q$, '42501');
+
+-- ---------- Verkäufe tragen das Event, an dem verkauft wurde ----------
+create function pg_temp.sale(p_event text, p_total int default 250) returns text language sql as $$
+  select format(
+    'insert into public.sales (id, sold_at, device, items, pfand_cents, total_cents, event_id) values (gen_random_uuid(), now(), %L, %L::jsonb, 100, %s, %L)',
+    'Tablet 1', '[{"item_id":"gluehwein-rot","name":"Roter Glühwein","qty":1,"price_cents":250}]', p_total, p_event)
+$$;
+select kasse_test.works('Kasse: Verkauf mit Event', pg_temp.sale('weihnachtsmarkt'));
+select kasse_test.works('Kasse: Verkauf im zweiten aktiven Event', pg_temp.sale('sommerfest', 300));
+select kasse_test.works('Kasse: Verkauf ohne Event (Gerät mit alter Version)', pg_temp.sale(null, 400));
+select kasse_test.works('Kasse: Event noch nicht synchronisiert (offline angelegt)', pg_temp.sale('neu-offline', 500));
+select kasse_test.fails('Kasse: Event-ID mit SQL-Zeichen', pg_temp.sale($$x'); drop table public.sales;--$$), '23514');
+select kasse_test.fails('Kasse: Event-ID zu lang', pg_temp.sale(repeat('a', 41)), '23514');
+reset role;
+
+-- ---------- Auswertung pro Event ----------
+insert into kasse_private.users (email, role) values ('admin@test.de', 'admin');
+set local role authenticated;
+select set_config('request.jwt.claims',
+  '{"sub":"33333333-3333-4333-8333-333333333333","email":"admin@test.de","role":"authenticated"}', true);
+select kasse_test.eq('Auswertung ohne Filter: alle 4 Verkäufe',
+  (public.kasse_report(current_date, current_date) -> 'summary' ->> 'sales')::int, 4);
+select kasse_test.eq('Auswertung nur Weihnachtsmarkt',
+  (public.kasse_report(current_date, current_date, p_event => 'weihnachtsmarkt') -> 'summary' ->> 'total_cents')::int, 250);
+select kasse_test.eq('Auswertung nur Sommerfest',
+  (public.kasse_report(current_date, current_date, p_event => 'sommerfest') -> 'summary' ->> 'sales')::int, 1);
+select kasse_test.eq('Auswertung: Aufteilung nach Event (inkl. ohne Event)',
+  jsonb_array_length(public.kasse_report(current_date, current_date) -> 'events'), 4);
+select kasse_test.eq('Auswertung: Event-Name in der Aufteilung',
+  (select e ->> 'name' from jsonb_array_elements(public.kasse_report(current_date, current_date) -> 'events') e
+   where e ->> 'event_id' = 'sommerfest'), 'Sommerfest');
 reset role;
 
 \echo 'Alle Event-Tests bestanden.'

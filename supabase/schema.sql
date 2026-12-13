@@ -186,6 +186,11 @@ create table if not exists public.sales (
 );
 create index if not exists sales_sold_at_idx on public.sales (sold_at);
 
+-- Event, an dem verkauft wurde. Bewusst ohne Fremdschlüssel: ein offline
+-- angelegtes Event darf die Warteschlange nicht blockieren. null = alte Version.
+alter table public.sales add column if not exists event_id text
+  check (event_id is null or event_id ~ '^[a-z0-9-]{1,40}$');
+
 -- Serverseitig festgelegte Felder: Client kann sie nicht fälschen.
 create or replace function kasse_private.sales_before_insert()
 returns trigger
@@ -227,7 +232,7 @@ revoke all on public.menu_items, public.settings, public.sales, public.events, p
 
 grant select on public.menu_items, public.settings, public.events, public.event_items to anon, authenticated;
 -- Nur diese Spalten darf der Client setzen (user_id/received_at nicht)
-grant insert (id, sold_at, device, items, pfand_count, returns_count, pfand_cents, total_cents)
+grant insert (id, sold_at, device, items, pfand_count, returns_count, pfand_cents, total_cents, event_id)
   on public.sales to authenticated;
 -- Für "ON CONFLICT (id) DO NOTHING" (doppelt gesendete Verkäufe) nötig
 grant select (id) on public.sales to authenticated;
@@ -311,6 +316,7 @@ drop function if exists kasse_private.is_report_user();
 
 -- Ältere Version ohne Intervall-Parameter entfernen (sonst wäre der Aufruf mehrdeutig)
 drop function if exists public.kasse_report(date, date, time, time);
+drop function if exists public.kasse_report(date, date, time, time, int);
 
 -- Alle Parameter sind typisiert (date/time/int) und werden von PostgREST gebunden –
 -- es wird kein SQL aus Eingaben zusammengesetzt.
@@ -319,12 +325,14 @@ drop function if exists public.kasse_report(date, date, time, time);
 --                           von > bis = über Mitternacht (z. B. 22:00–02:00)
 --   p_bucket_minutes       Intervall für den Zeitverlauf: 15, 30, 60 oder 1440 (Tag);
 --                           höchstens 2000 Intervalle pro Abfrage
+--   p_event                nur dieses Event (null = alle)
 create or replace function public.kasse_report(
   p_from date,
   p_to date,
   p_time_from time default '00:00',
   p_time_to time default '00:00',
-  p_bucket_minutes int default 60
+  p_bucket_minutes int default 60,
+  p_event text default null
 )
 returns jsonb
 language plpgsql
@@ -352,6 +360,7 @@ begin
            (x.sold_at at time zone 'Europe/Berlin') as local_ts
     from public.sales x
     where (x.sold_at at time zone 'Europe/Berlin')::date between p_from and p_to
+      and (p_event is null or x.event_id = p_event)
   ), f as (
     select * from s
     where p_time_from = p_time_to
@@ -394,10 +403,14 @@ begin
         from l group by 1, 2) b), '[]'::jsonb),
     'devices', coalesce((select jsonb_agg(t order by t.device) from (
         select device, count(*)::int as sales, sum(total_cents)::int as total_cents
-        from f group by device) t), '[]'::jsonb)
+        from f group by device) t), '[]'::jsonb),
+    'events', coalesce((select jsonb_agg(t order by t.name nulls last, t.event_id) from (
+        select f.event_id, max(e.name) as name, count(*)::int as sales, sum(f.total_cents)::int as total_cents
+        from f left join public.events e on e.id = f.event_id
+        group by f.event_id) t), '[]'::jsonb)
   ) into result;
   return result;
 end
 $$;
-revoke all on function public.kasse_report(date, date, time, time, int) from public, anon;
-grant execute on function public.kasse_report(date, date, time, time, int) to authenticated;
+revoke all on function public.kasse_report(date, date, time, time, int, text) from public, anon;
+grant execute on function public.kasse_report(date, date, time, time, int, text) to authenticated;
