@@ -90,7 +90,14 @@
         </div>
         <p class="muted hint">Artikel antippen, um sie ein- oder auszublenden:</p>
         <div id="tlItems" class="chips"></div>
-        <div id="tlChart" class="tl-chart"></div>
+        <div class="zoom-bar" id="tlZoom" role="group" aria-label="Zoom Verlauf">
+          <button type="button" class="btn small" data-zoom="in" aria-label="Verlauf vergrößern" aria-controls="tlChart">+</button>
+          <button type="button" class="btn small" data-zoom="out" aria-label="Verlauf verkleinern" aria-controls="tlChart">−</button>
+          <button type="button" class="btn small" data-zoom="reset" aria-label="Verlauf: Zoom zurücksetzen" aria-controls="tlChart">Zurücksetzen</button>
+          <span class="zoom-range muted"></span>
+        </div>
+        <div id="tlChart" class="tl-chart zoomable" tabindex="0"></div>
+        <p class="muted hint">Zoomen: Mausrad, zwei Finger oder +/−. Gezoomt verschieben durch Ziehen; Bereich mit der Maus aufziehen; Doppelklick zeigt wieder alles.</p>
       </div>
 
       <div class="card">
@@ -106,7 +113,13 @@
       <div class="card">
         <h2>Uhrzeit</h2>
         <p class="muted">Verkaufte Artikel je Stunde (über alle gewählten Tage)</p>
-        <div id="hourChart" class="vbars"></div>
+        <div class="zoom-bar" id="hourZoom" role="group" aria-label="Zoom Uhrzeit">
+          <button type="button" class="btn small" data-zoom="in" aria-label="Uhrzeit vergrößern" aria-controls="hourChart">+</button>
+          <button type="button" class="btn small" data-zoom="out" aria-label="Uhrzeit verkleinern" aria-controls="hourChart">−</button>
+          <button type="button" class="btn small" data-zoom="reset" aria-label="Uhrzeit: Zoom zurücksetzen" aria-controls="hourChart">Zurücksetzen</button>
+          <span class="zoom-range muted"></span>
+        </div>
+        <div id="hourChart" class="vbars zoomable" tabindex="0"></div>
       </div>
 
       <div class="card">

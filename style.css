@@ -499,10 +499,22 @@ dialog h3 { margin: 0 0 .2rem; }
 .tl-chart .line { fill: none; stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
 .tl-empty { color: var(--muted); text-align: center; padding: 2rem 0; }
 
+/* Zoom (Verlauf, Uhrzeit): ungezoomt darf die Seite senkrecht scrollen (pan-y),
+   waagrechtes Ziehen und zwei Finger übernimmt report.js */
+.zoom-bar { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; margin: 0 0 .5rem; }
+.zoom-bar .btn { min-width: 44px; min-height: 40px; font-weight: 700; }
+.zoom-bar .btn:disabled { opacity: .4; }
+.zoom-range { font-size: .85rem; font-variant-numeric: tabular-nums; }
+.zoomable { position: relative; touch-action: pan-y; user-select: none; -webkit-user-select: none; cursor: crosshair; }
+.zoomable.is-zoomed { cursor: grab; }
+.zoomable.is-zoomed:active { cursor: grabbing; }
+.zoomable:focus-visible { outline: 2px solid var(--red); outline-offset: 4px; border-radius: 6px; }
+.zoom-select { position: absolute; top: 0; bottom: 0; background: var(--red); opacity: .15; border-radius: 4px; pointer-events: none; }
+
 @media (max-width: 700px) {
   .filter-grid { grid-template-columns: 1fr 1fr; }
   .kpis { grid-template-columns: 1fr; }
   .vbars { height: 140px; gap: 1px; }
   .vbar-value { display: none; }
-  .vbar:nth-child(odd) .vbar-label { visibility: hidden; }
+  .vbars.dense .vbar:nth-child(odd) .vbar-label { visibility: hidden; }
 }
