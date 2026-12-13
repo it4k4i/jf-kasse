@@ -396,6 +396,10 @@ dialog h3 { margin: 0 0 .2rem; }
 .filter-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: .6rem; }
 .filter-grid .field { margin-top: 0; font-size: .9rem; min-width: 0; }
 .filter-grid input { width: 100%; min-width: 0; font-size: 1rem; padding: .45rem .5rem; }
+.filter-grid .filter-event { grid-column: 1 / -1; }
+.filter-grid select { width: 100%; min-width: 0; font: inherit; font-weight: 400; font-size: 1rem; padding: .45rem .5rem; min-height: 44px;
+  border: 2px solid var(--line); border-radius: 10px; background: var(--bg); color: var(--text); }
+.filter-grid select:focus { outline: none; border-color: var(--red); }
 .hint { margin: 0; font-size: .85rem; }
 .status { margin: 0; text-align: center; }
 .status:empty { display: none; }

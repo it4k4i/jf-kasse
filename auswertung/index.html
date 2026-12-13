@@ -56,6 +56,9 @@
         <label class="field">Bis Tag <input id="toDate" type="date" required></label>
         <label class="field">Uhrzeit von <input id="timeFrom" type="time" step="60" value="00:00" required></label>
         <label class="field">Uhrzeit bis <input id="timeTo" type="time" step="60" value="00:00" required></label>
+        <label class="field filter-event">Event
+          <select id="eventFilter"><option value="">Alle Events</option></select>
+        </label>
       </div>
       <p class="muted hint">Die Uhrzeit gilt für jeden gewählten Tag. 00:00–00:00 = ganzer Tag, 22:00–02:00 geht über Mitternacht.</p>
       <p id="filterError" class="error" hidden></p>
@@ -110,6 +113,14 @@
         <h2>Tage</h2>
         <table class="table" id="dayTable">
           <thead><tr><th>Tag</th><th class="num">Verkäufe</th><th class="num">Artikel</th><th class="num">Kasse</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Events</h2>
+        <table class="table" id="eventTable">
+          <thead><tr><th>Event</th><th class="num">Verkäufe</th><th class="num">Kasse</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
