@@ -528,8 +528,11 @@
     return BUCKETS.find((m) => (days * 1440) / m <= 200) || 1440;
   }
 
-  function reportParams({ from, to, timeFrom = "00:00", timeTo = "00:00", bucket = "auto" } = {}) {
+  /** Filter der Auswertung prüfen; event leer/null = alle Events (kein p_event) */
+  function reportParams({ from, to, timeFrom = "00:00", timeTo = "00:00", bucket = "auto", event = null } = {}) {
     if (!validDate(from) || !validDate(to)) return { ok: false, error: "Bitte gültiges Datum wählen" };
+    const allEvents = event == null || event === "";
+    if (!allEvents && !validId(event)) return { ok: false, error: "Ungültiges Event" };
     if (!TIME_RE.test(timeFrom) || !TIME_RE.test(timeTo)) return { ok: false, error: "Bitte gültige Uhrzeit wählen (HH:MM)" };
     if (to < from) return { ok: false, error: "„Bis“ liegt vor „Von“" };
     const days = dayCount(from, to) - 1;
@@ -539,7 +542,9 @@
     if (((days + 1) * 1440) / minutes > MAX_BUCKETS) {
       return { ok: false, error: "Intervall zu fein für diesen Zeitraum – bitte gröber wählen" };
     }
-    return { ok: true, params: { p_from: from, p_to: to, p_time_from: timeFrom, p_time_to: timeTo, p_bucket_minutes: minutes } };
+    const params = { p_from: from, p_to: to, p_time_from: timeFrom, p_time_to: timeTo, p_bucket_minutes: minutes };
+    if (!allEvents) params.p_event = event;
+    return { ok: true, params };
   }
 
   const toMin = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));

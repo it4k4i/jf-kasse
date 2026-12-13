@@ -342,6 +342,23 @@ test("reportParams: gültige Filter werden zu gebundenen Parametern", () => {
   assert.equal(Core.reportParams({ from: "2026-12-12", to: "2026-12-12" }).params.p_time_from, "00:00");
 });
 
+test("reportParams: Event-Filter wird als p_event gebunden, leer = alle Events", () => {
+  const base = { from: "2026-12-12", to: "2026-12-12" };
+  assert.equal(Core.reportParams({ ...base, event: "weihnachtsmarkt-2026" }).params.p_event, "weihnachtsmarkt-2026");
+  for (const none of [undefined, null, ""]) {
+    const r = Core.reportParams({ ...base, event: none });
+    assert.equal(r.ok, true);
+    assert.equal("p_event" in r.params, false, String(none));
+  }
+});
+
+test("reportParams: ungültiges Event wird abgelehnt", () => {
+  const base = { from: "2026-12-12", to: "2026-12-12" };
+  for (const bad of ["Weihnachtsmarkt", "a b", "x'; drop table sales;--", "<b>x</b>", "a".repeat(41), 42, {}, ["x"]]) {
+    assert.deepEqual(Core.reportParams({ ...base, event: bad }), { ok: false, error: "Ungültiges Event" }, String(bad));
+  }
+});
+
 test("reportParams: lehnt alles Ungültige ab", () => {
   const bad = [
     { from: "2026-02-30", to: "2026-03-01" },
