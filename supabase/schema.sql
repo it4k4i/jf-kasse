@@ -106,6 +106,26 @@ create table if not exists public.menu_items (
   active      boolean not null default true
 );
 
+-- ---------------------------------------------------------------------
+-- Events: Ein Artikel kann in mehreren Events vorkommen (event_items),
+-- jedes Event hat seine eigene Anordnung (Kategorie + Reihenfolge).
+-- Mehrere Events dürfen gleichzeitig aktiv sein; jedes Gerät wählt eins.
+-- ---------------------------------------------------------------------
+create table if not exists public.events (
+  id       text primary key check (id ~ '^[a-z0-9-]{1,40}$'),
+  name     text not null check (char_length(btrim(name)) between 1 and 60),
+  subtitle text check (subtitle is null or char_length(subtitle) <= 80),
+  active   boolean not null default true
+);
+
+create table if not exists public.event_items (
+  event_id text not null references public.events (id) on delete cascade,
+  item_id  text not null references public.menu_items (id) on delete cascade,
+  category text not null check (char_length(btrim(category)) between 1 and 40),
+  sort     integer not null default 0,
+  primary key (event_id, item_id)
+);
+
 create table if not exists public.settings (
   key   text primary key check (key ~ '^[a-z_]{1,40}$'),
   value jsonb not null
@@ -198,11 +218,14 @@ create trigger sales_before_insert
 -- ---------------------------------------------------------------------
 alter table public.menu_items enable row level security;
 alter table public.settings   enable row level security;
+alter table public.events      enable row level security;
+alter table public.event_items enable row level security;
 alter table public.sales      enable row level security;
 
-revoke all on public.menu_items, public.settings, public.sales from public, anon, authenticated;
+revoke all on public.menu_items, public.settings, public.sales, public.events, public.event_items
+  from public, anon, authenticated;
 
-grant select on public.menu_items, public.settings to anon, authenticated;
+grant select on public.menu_items, public.settings, public.events, public.event_items to anon, authenticated;
 -- Nur diese Spalten darf der Client setzen (user_id/received_at nicht)
 grant insert (id, sold_at, device, items, pfand_count, returns_count, pfand_cents, total_cents)
   on public.sales to authenticated;
@@ -212,6 +235,15 @@ grant select (id) on public.sales to authenticated;
 drop policy if exists "menu: aktive Artikel lesen" on public.menu_items;
 create policy "menu: aktive Artikel lesen" on public.menu_items
   for select to anon, authenticated using (active);
+
+drop policy if exists "events: aktive Events lesen" on public.events;
+create policy "events: aktive Events lesen" on public.events
+  for select to anon, authenticated using (active);
+
+drop policy if exists "event_items: Anordnung aktiver Events lesen" on public.event_items;
+create policy "event_items: Anordnung aktiver Events lesen" on public.event_items
+  for select to anon, authenticated
+  using (exists (select 1 from public.events e where e.id = event_id and e.active));
 
 drop policy if exists "settings: lesen" on public.settings;
 create policy "settings: lesen" on public.settings

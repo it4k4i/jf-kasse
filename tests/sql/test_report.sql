@@ -4,30 +4,7 @@
 \set ON_ERROR_STOP on
 begin;
 
-create schema kasse_test;
-grant usage on schema kasse_test to anon, authenticated;
-create function kasse_test.fails(label text, stmt text, expected text) returns void language plpgsql as $$
-begin
-  begin execute stmt;
-  exception when others then
-    if sqlstate <> expected then
-      raise exception 'FAIL [%]: erwartet %, bekommen % (%)', label, expected, sqlstate, sqlerrm;
-    end if;
-    raise notice 'ok   %', label; return;
-  end;
-  raise exception 'FAIL [%]: hätte fehlschlagen müssen', label;
-end $$;
-create function kasse_test.eq(label text, actual anyelement, expected anyelement) returns void language plpgsql as $$
-begin
-  if actual is distinct from expected then
-    raise exception 'FAIL [%]: erwartet %, bekommen %', label, expected, actual;
-  end if;
-  raise notice 'ok   %', label;
-end $$;
-create function kasse_test.works(label text, stmt text) returns void language plpgsql as $f$
-begin execute stmt; raise notice 'ok   %', label;
-exception when others then raise exception 'FAIL [%]: % (%)', label, sqlerrm, sqlstate; end $f$;
-grant execute on all functions in schema kasse_test to anon, authenticated;
+\ir helpers.sql
 
 insert into kasse_private.users values ('kasse@test.de', 'kasse'), ('admin@test.de', 'admin');
 
