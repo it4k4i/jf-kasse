@@ -174,13 +174,26 @@ class FakeSupabase:
             if tok not in self.report_tokens:
                 return self._json(route, 403, {"code": "42501", "message": "not allowed"})
             params = json.loads(body)
-            # Nur genau die gebundenen Parameter, im erwarteten Format
-            assert set(params) == {"p_from", "p_to", "p_time_from", "p_time_to", "p_bucket_minutes"}, params
+            # Nur genau die gebundenen Parameter, im erwarteten Format (p_event optional)
+            assert set(params) - {"p_event"} == {"p_from", "p_to", "p_time_from", "p_time_to", "p_bucket_minutes"}, params
+            event = params.get("p_event")
+            assert event is None or re.fullmatch(r"[a-z0-9-]{1,40}", event), params
             assert params["p_bucket_minutes"] in (15, 30, 60, 1440)
             assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", params["p_from"]) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", params["p_to"])
             assert re.fullmatch(r"\d{2}:\d{2}", params["p_time_from"]) and re.fullmatch(r"\d{2}:\d{2}", params["p_time_to"])
             self.report_calls.append(params)
-            return self._json(route, 200, self.report_data)
+            data = self.report_data
+            if event is not None and "events" in data:
+                data = {**data, "events": [e for e in data["events"] if e.get("event_id") == event]}
+            return self._json(route, 200, data)
+
+        if url.path == "/rest/v1/rpc/kasse_admin_catalog" and req.method == "POST":
+            tok = req.headers.get("authorization", "").removeprefix("Bearer ")
+            if tok not in self.report_tokens:
+                return self._json(route, 403, {"code": "42501", "message": "not allowed"})
+            if self.events_missing:
+                return self._json(route, 404, {"code": "PGRST202", "message": "function not found"})
+            return self._json(route, 200, {"items": self.rows, "events": self.events, "event_items": self.event_items})
 
         if url.path == "/rest/v1/sales" and req.method == "POST":
             auth = req.headers.get("authorization", "")

@@ -139,6 +139,7 @@
     $("#reportView").hidden = false;
     $("#logoutBtn").hidden = false;
     $("#subtitle").textContent = session ? session.email : "";
+    if (session) loadEventCatalog();
   }
 
   /* ---------------- Filter ---------------- */
@@ -168,7 +169,38 @@
       timeFrom: ($("#timeFrom").value || "").slice(0, 5),
       timeTo: ($("#timeTo").value || "").slice(0, 5),
       bucket: $("#tlBucket").value,
+      event: $("#eventFilter").value,
     });
+  }
+
+  /* Event-Auswahl: alle Events (auch inaktive/vergangene) aus dem Admin-Katalog,
+     ergänzt um die Events, die in Berichten vorkommen. Fehlt der Katalog
+     (älteres Schema), reichen die Events aus den Berichten. */
+  let catalogEvents = [];
+  let reportEvents = [];
+
+  async function loadEventCatalog() {
+    try {
+      const res = await api("/rest/v1/rpc/kasse_admin_catalog", { body: {}, token: session.token });
+      if (!res.ok) return;
+      const d = await res.json();
+      catalogEvents = Array.isArray(d && d.events) ? d.events : [];
+      renderEventFilter();
+    } catch { /* ohne Katalog: Events aus dem Bericht */ }
+  }
+
+  function renderEventFilter() {
+    const select = $("#eventFilter");
+    const current = select.value;
+    const opts = [el("option", null, "Alle Events")];
+    opts[0].value = "";
+    for (const ev of Core.reportEventOptions(catalogEvents, reportEvents)) {
+      const o = el("option", null, ev.name);
+      o.value = ev.id;
+      opts.push(o);
+    }
+    select.replaceChildren(...opts);
+    select.value = opts.some((o) => o.value === current) ? current : "";
   }
 
   /* ---------------- Laden ---------------- */
@@ -245,6 +277,7 @@
     const hours = Array.isArray(d && d.hours) ? d.hours : [];
     const days = Array.isArray(d && d.days) ? d.days : [];
     const devices = Array.isArray(d && d.devices) ? d.devices : [];
+    const events = Array.isArray(d && d.events) ? d.events : [];
 
     $("#results").hidden = false;
     const openCups = int(s.pfand_out) - int(s.pfand_back);
@@ -305,7 +338,16 @@
     }
     $("#deviceTable tbody").replaceChildren(devFrag);
 
-    $("#csvBtn").dataset.range = `${params.p_from}_${params.p_to}`;
+    // Events
+    const evFrag = document.createDocumentFragment();
+    for (const ev of events) {
+      evFrag.append(row([[Core.reportEventLabel(ev), ""], [int(ev.sales), "num"], [money(ev.total_cents), "num"]]));
+    }
+    $("#eventTable tbody").replaceChildren(evFrag);
+    reportEvents = Core.reportEventOptions(reportEvents, events);   // gemerkt, auch wenn später gefiltert
+    renderEventFilter();
+
+    $("#csvBtn").dataset.range = [params.p_from, params.p_to, params.p_event].filter(Boolean).join("_");
     tl.autoPick = true;   // nach neuem Laden: falls nichts gewählt, Topseller zeigen
     renderTimeline();
   }
@@ -459,7 +501,7 @@
     const blob = new Blob(["﻿" + lines.join("\r\n")], { type: "text/csv;charset=utf-8" });
     const a = el("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `auswertung_${(($("#csvBtn").dataset.range) || "export").replace(/[^0-9_-]/g, "")}.csv`;
+    a.download = `auswertung_${(($("#csvBtn").dataset.range) || "export").replace(/[^a-z0-9_-]/g, "")}.csv`;
     document.body.append(a);
     a.click();
     a.remove();

@@ -342,6 +342,50 @@ test("reportParams: gültige Filter werden zu gebundenen Parametern", () => {
   assert.equal(Core.reportParams({ from: "2026-12-12", to: "2026-12-12" }).params.p_time_from, "00:00");
 });
 
+test("reportParams: Event-Filter wird als p_event gebunden, leer = alle Events", () => {
+  const base = { from: "2026-12-12", to: "2026-12-12" };
+  assert.equal(Core.reportParams({ ...base, event: "weihnachtsmarkt-2026" }).params.p_event, "weihnachtsmarkt-2026");
+  for (const none of [undefined, null, ""]) {
+    const r = Core.reportParams({ ...base, event: none });
+    assert.equal(r.ok, true);
+    assert.equal("p_event" in r.params, false, String(none));
+  }
+});
+
+test("reportParams: ungültiges Event wird abgelehnt", () => {
+  const base = { from: "2026-12-12", to: "2026-12-12" };
+  for (const bad of ["Weihnachtsmarkt", "a b", "x'; drop table sales;--", "<b>x</b>", "a".repeat(41), 42, {}, ["x"]]) {
+    assert.deepEqual(Core.reportParams({ ...base, event: bad }), { ok: false, error: "Ungültiges Event" }, String(bad));
+  }
+});
+
+test("reportEventOptions: Katalog und Bericht zusammengeführt, nur gültige IDs, nach Name sortiert", () => {
+  const catalog = [{ id: "wm-2026", name: "Weihnachtsmarkt 2026", active: true }, { id: "fest-2025", name: " Sommerfest ", active: false }];
+  const report = [
+    { event_id: "wm-2026", name: null },          // Name aus dem Katalog bleibt
+    { event_id: "alt-2024", name: null },         // unbekannt → ID als Name
+    { event_id: null, name: null },               // ohne Event: kein Filter
+    { event_id: "<b>x</b>", name: "Böse" },       // ungültige ID
+    { event_id: "neu", name: "Zirkus" },
+  ];
+  assert.deepEqual(Core.reportEventOptions(catalog, report), [
+    { id: "alt-2024", name: "alt-2024" },
+    { id: "fest-2025", name: "Sommerfest" },
+    { id: "wm-2026", name: "Weihnachtsmarkt 2026" },
+    { id: "neu", name: "Zirkus" },
+  ]);
+  assert.deepEqual(Core.reportEventOptions([{ id: "a", name: "" }], [{ event_id: "a", name: "Aa" }]), [{ id: "a", name: "Aa" }]);
+  assert.deepEqual(Core.reportEventOptions(null, undefined, "x", [null, 5]), []);
+});
+
+test("reportEventLabel: Name, sonst ID, sonst „ohne Event“", () => {
+  assert.equal(Core.reportEventLabel({ event_id: "wm", name: "Markt" }), "Markt");
+  assert.equal(Core.reportEventLabel({ event_id: "wm", name: null }), "wm");
+  assert.equal(Core.reportEventLabel({ event_id: "<b>x</b>", name: "" }), "<b>x</b>");
+  assert.equal(Core.reportEventLabel({ event_id: null, name: null }), "ohne Event");
+  assert.equal(Core.reportEventLabel(null), "ohne Event");
+});
+
 test("reportParams: lehnt alles Ungültige ab", () => {
   const bad = [
     { from: "2026-02-30", to: "2026-03-01" },

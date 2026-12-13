@@ -357,3 +357,116 @@ def test_gefaelschte_admin_rolle_im_speicher_hilft_nicht(page, base_url, sb):
     open_kasse(page, base_url, sb, unlock=False, path="auswertung/index.html", before=init)
     expect(page.locator("#status")).to_contain_text("Kein Zugriff")   # Server lehnt ab
     expect(page.locator("#results")).to_be_hidden()
+
+
+# ---------------------------------------------------------------- Events
+
+EVENTS = [{"id": "wm-2026", "name": "Weihnachtsmarkt 2026", "subtitle": "", "active": True},
+          {"id": "fest-2025", "name": "Sommerfest 2025", "subtitle": "", "active": False}]
+REPORT_EVENTS = [{"event_id": "wm-2026", "name": "Weihnachtsmarkt 2026", "sales": 2, "total_cents": 3000},
+                 {"event_id": "alt-2024", "name": None, "sales": 1, "total_cents": 500},
+                 {"event_id": None, "name": None, "sales": 1, "total_cents": 750}]
+
+
+def event_options(page):
+    return page.eval_on_selector_all("#eventFilter option", "os => os.map(o => [o.value, o.textContent])")
+
+
+def test_event_filter_mit_vergangenen_events(page, base_url, sb):
+    sb.events = [dict(e) for e in EVENTS]
+    sb.report_data["events"] = REPORT_EVENTS
+    open_report(page, base_url, sb)
+    report_login(page)
+    expect(page.locator("#results")).to_be_visible()
+    assert "p_event" not in sb.report_calls[-1]                          # Standard: alle Events
+    expect(page.locator('#eventFilter option[value="fest-2025"]')).to_have_count(1)
+    opts = event_options(page)
+    assert opts[0] == ["", "Alle Events"]
+    assert ["fest-2025", "Sommerfest 2025"] in opts                     # inaktiv, aber auswertbar
+    assert ["wm-2026", "Weihnachtsmarkt 2026"] in opts
+    assert ["alt-2024", "alt-2024"] in opts                              # nur aus dem Bericht bekannt
+    assert all(v for v, _ in opts[1:])                                   # "ohne Event" ist kein Filter
+
+    page.select_option("#eventFilter", "fest-2025")
+    page.click("#showBtn")
+    page.wait_for_timeout(200)
+    assert sb.report_calls[-1]["p_event"] == "fest-2025"
+    expect(page.locator("#eventFilter")).to_have_value("fest-2025")     # Auswahl bleibt nach dem Laden
+    assert ["wm-2026", "Weihnachtsmarkt 2026"] in event_options(page)   # andere Events bleiben wählbar
+
+    page.select_option("#eventFilter", "")
+    page.click("#showBtn")
+    page.wait_for_timeout(200)
+    assert "p_event" not in sb.report_calls[-1]
+
+
+def test_event_aufschluesselung(page, base_url, sb):
+    sb.events = [dict(e) for e in EVENTS]
+    sb.report_data["events"] = REPORT_EVENTS
+    open_report(page, base_url, sb)
+    report_login(page)
+    rows = page.locator("#eventTable tbody tr")
+    expect(rows).to_have_count(3)
+    expect(rows.nth(0).locator("td")).to_have_text(["Weihnachtsmarkt 2026", "2", "30,00\xa0€"])
+    expect(rows.nth(1)).to_contain_text("alt-2024")                      # Name unbekannt → ID
+    expect(rows.nth(2)).to_contain_text("ohne Event")                    # alte App-Version
+    expect(rows.nth(2)).to_contain_text("7,50\xa0€")
+
+
+def test_event_liste_ohne_katalog_aus_dem_bericht(page, base_url, sb):
+    sb.events_missing = True                                             # altes Schema / kein Katalog
+    sb.report_data["events"] = REPORT_EVENTS
+    open_report(page, base_url, sb)
+    report_login(page)
+    expect(page.locator("#results")).to_be_visible()
+    expect(page.locator("#eventFilter option")).to_have_count(3)
+    assert event_options(page) == [["", "Alle Events"], ["alt-2024", "alt-2024"], ["wm-2026", "Weihnachtsmarkt 2026"]]
+
+
+def test_event_ohne_events_im_bericht(page, base_url, sb):
+    sb.report_data.pop("events", None)                                   # Datenbank ohne Event-Spalte
+    open_report(page, base_url, sb)
+    report_login(page)
+    expect(page.locator("#results")).to_be_visible()
+    expect(page.locator("#eventTable tbody tr")).to_have_count(0)
+    assert event_options(page) == [["", "Alle Events"]]
+
+
+def test_event_xss_bleibt_text(page, base_url, sb):
+    sb.events = [{"id": "boese", "name": XSS, "subtitle": "", "active": False}]
+    sb.report_data["events"] = [{"event_id": "boese", "name": XSS, "sales": 1, "total_cents": 100},
+                                {"event_id": "<b>x</b>", "name": None, "sales": 1, "total_cents": 100}]
+    open_report(page, base_url, sb)
+    report_login(page)
+    expect(page.locator("#eventTable tbody")).to_contain_text(XSS)
+    expect(page.locator("#eventTable tbody")).to_contain_text("<b>x</b>")
+    assert ["boese", XSS] in event_options(page)
+    assert all(v != "<b>x</b>" for v, _ in event_options(page))         # ungültige ID nie als Filter
+    page.wait_for_timeout(300)
+    assert page.evaluate("window.__xss") is None
+    assert page.locator("#results img, #filterForm img, #eventTable b").count() == 0
+
+
+def test_ungueltiges_event_wird_nicht_gesendet(page, base_url, sb):
+    open_report(page, base_url, sb)
+    report_login(page)
+    expect(page.locator("#results")).to_be_visible()
+    n = len(sb.report_calls)
+    page.evaluate("""() => { const s = document.querySelector('#eventFilter'); const o = document.createElement('option');
+                             o.value = "x'; drop table sales;--"; s.append(o); s.value = o.value; }""")
+    page.click("#showBtn")
+    expect(page.locator("#filterError")).to_have_text("Ungültiges Event")
+    assert len(sb.report_calls) == n
+
+
+def test_csv_dateiname_enthaelt_event(page, base_url, sb):
+    sb.events = [dict(e) for e in EVENTS]
+    open_report(page, base_url, sb)
+    report_login(page)
+    expect(page.locator('#eventFilter option[value="wm-2026"]')).to_have_count(1)
+    page.select_option("#eventFilter", "wm-2026")
+    page.click("#showBtn")
+    page.wait_for_timeout(200)
+    with page.expect_download() as d:
+        page.click("#csvBtn")
+    assert d.value.suggested_filename == f"auswertung_{today()}_{today()}_wm-2026.csv"
