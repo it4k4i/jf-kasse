@@ -19,6 +19,7 @@
   const K = {
     session: `${P}:sb-session`,
     outbox: `${P}:outbox`,
+    admin: `${P}:admin-outbox`,
     menu: `${P}:menu-cache`,
     device: `${P}:device`,
   };
@@ -48,6 +49,7 @@
     return {
       ...status,
       pending: outbox().length,
+      adminPending: adminOutbox().length,
       loggedIn: Boolean(session),
       email: session ? session.email : null,
       role: session && (session.role === "admin" || session.role === "kasse") ? session.role : null,
@@ -224,6 +226,39 @@
     return ok;
   }
 
+  /* ---------- Admin-Warteschlange ----------
+   * Änderungen an Artikeln, Events und Anordnung: sofort lokal anwenden,
+   * dann der Reihe nach an die Datenbank senden (vor den Verkäufen).
+   */
+
+  function adminOutbox() {
+    const box = ls.get(K.admin);
+    return Array.isArray(box) ? box : [];
+  }
+
+  /** Änderung merken und lokal anwenden. Rückgabe: neue Daten (wie cachedMenu) oder null */
+  function adminChange(op) {
+    if (!enabled || !Core.validateAdminOp(op)) return null;
+    const cached = cachedMenu();
+    if (!cached || !cached.catalog) return null;
+    const data = { ...cached, catalog: Core.applyAdminOp(cached.catalog, op) };
+    ls.set(K.admin, [...adminOutbox(), op]);
+    ls.set(K.menu, data);
+    emit();
+    flush();
+    return data;
+  }
+
+  /** Admin-Änderungen der Reihe nach senden */
+  async function flushAdmin(token) {
+    for (const op of adminOutbox()) {
+      const { path, body } = Core.adminOpRequest(op);
+      const res = await request(path, { method: "POST", token, body });
+      if (!res.ok) return;
+      ls.set(K.admin, adminOutbox().filter((o) => o.id !== op.id));
+    }
+  }
+
   let flushing = false;
   let flushQueued = false;
   let retryTimer = null;
@@ -240,7 +275,7 @@
       ls.set(K.outbox, valid);
       box = valid;
     }
-    if (!box.length || !session) { emit(); return; }
+    if ((!box.length && !adminOutbox().length) || !session) { emit(); return; }
 
     flushing = true;
     status.syncing = true;
@@ -249,6 +284,8 @@
     try {
       let token = await accessToken();
       if (!token) return;
+      await flushAdmin(token);
+      if (!box.length) return;
       const batch = box.slice(0, BATCH);
       const send = (t) => request("/rest/v1/sales?on_conflict=id", {
         method: "POST", token: t, body: batch, prefer: "resolution=ignore-duplicates,return=minimal",
@@ -337,7 +374,7 @@
     enabled,
     status: snapshot,
     subscribe(fn) { listeners.add(fn); fn(snapshot()); return () => listeners.delete(fn); },
-    record, flush, login, logout, fetchMenu, fetchRole, cachedMenu, device, setDeviceName,
+    record, adminChange, flush, login, logout, fetchMenu, fetchRole, cachedMenu, device, setDeviceName,
     _stop() { clearInterval(retryTimer); },
   });
 })();

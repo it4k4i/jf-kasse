@@ -79,6 +79,9 @@ class FakeSupabase:
         self.report_calls = []
         self.login_emails = []
         self.refresh_roles = {}
+        self.admin_calls = []           # (Funktion, Parameter) der Admin-Änderungen
+        self.admin_fail_status = None   # z. B. 400 (ungültig) oder 500
+        self.admin_unauthorized_once = False
         self.report_data = {
             "summary": {"sales": 3, "total_cents": 4250, "pfand_in_cents": 1500, "pfand_back_cents": 200,
                         "pfand_out": 15, "pfand_back": 2},
@@ -150,12 +153,14 @@ class FakeSupabase:
             return route.fulfill(status=204, headers=self._cors())
 
         if url.path == "/rest/v1/menu_items" and req.method == "GET":
-            return self._json(route, 200, self.rows)
+            cols = ("id", "category", "name", "note", "price_cents", "pfand", "sort")
+            return self._json(route, 200, [{k: r[k] for k in cols} for r in self.rows if r.get("active", True)])
         if url.path in ("/rest/v1/events", "/rest/v1/event_items") and req.method == "GET":
             if self.events_missing:
                 return self._json(route, 404, {"code": "42P01", "message": "relation does not exist"})
             if url.path == "/rest/v1/events":
-                return self._json(route, 200, [e for e in self.events if e.get("active", True)])
+                cols = ("id", "name", "subtitle", "active")
+                return self._json(route, 200, [{k: e[k] for k in cols} for e in self.events if e.get("active", True)])
             active = {e["id"] for e in self.events if e.get("active", True)}
             return self._json(route, 200, [x for x in self.event_items if x["event_id"] in active])
         if url.path == "/rest/v1/settings" and req.method == "GET":
@@ -181,6 +186,9 @@ class FakeSupabase:
             assert re.fullmatch(r"\d{2}:\d{2}", params["p_time_from"]) and re.fullmatch(r"\d{2}:\d{2}", params["p_time_to"])
             self.report_calls.append(params)
             return self._json(route, 200, self.report_data)
+
+        if url.path.startswith("/rest/v1/rpc/kasse_admin_") and req.method == "POST":
+            return self._admin(route, url.path.removeprefix("/rest/v1/rpc/kasse_admin_"), req, body)
 
         if url.path == "/rest/v1/sales" and req.method == "POST":
             auth = req.headers.get("authorization", "")
@@ -208,6 +216,78 @@ class FakeSupabase:
             return route.fulfill(status=201, headers=self._cors())
 
         raise AssertionError(f"Unerwartete Anfrage: {req.method} {req.url}")
+
+    # --- Admin-Funktionen (wie in supabase/schema.sql) ---
+    ADMIN_PARAMS = {
+        "save_item": {"p_id": str, "p_name": str, "p_note": (str, type(None)), "p_price_cents": int,
+                      "p_pfand": int, "p_active": bool, "p_changed_at": str},
+        "save_event": {"p_id": str, "p_name": str, "p_subtitle": (str, type(None)), "p_active": bool, "p_changed_at": str},
+        "save_layout": {"p_event_id": str, "p_layout": list, "p_changed_at": str},
+        "catalog": {},
+    }
+
+    def _admin(self, route, name, req, body):
+        tok = req.headers.get("authorization", "").removeprefix("Bearer ")
+        if self.admin_unauthorized_once:
+            self.admin_unauthorized_once = False
+            self.valid_tokens.discard(tok)
+        if tok not in self.valid_tokens:
+            return self._json(route, 401, {"message": "JWT expired"})
+        if tok not in self.report_tokens:
+            return self._json(route, 403, {"code": "42501", "message": "not allowed"})
+        assert name in self.ADMIN_PARAMS, name
+        params = json.loads(body)
+        # Nur genau die gebundenen Parameter, mit dem richtigen Typ
+        spec = self.ADMIN_PARAMS[name]
+        assert set(params) == set(spec), params
+        for k, typ in spec.items():
+            assert isinstance(params[k], typ) and not (typ is int and isinstance(params[k], bool)), (k, params[k])
+        if name == "catalog":
+            return self._json(route, 200, {
+                "items": [{"active": True, **r} for r in self.rows],
+                "events": self.events, "event_items": self.event_items})
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z", params["p_changed_at"]), params
+        self.admin_calls.append((name, params))
+        if self.admin_fail_status:
+            return self._json(route, self.admin_fail_status, {"code": "22023", "message": "invalid"})
+        return self._json(route, 200, getattr(self, f"_{name}")(params))
+
+    @staticmethod
+    def _upsert(rows, key, row, changed_at):
+        old = next((r for r in rows if r[key] == row[key]), None)
+        if old is None:
+            rows.append({**row, "changed_at": changed_at})
+            return True
+        if old.get("changed_at", "") >= changed_at:
+            return False
+        old.update(row, changed_at=changed_at)
+        return True
+
+    def _save_item(self, p):
+        assert re.fullmatch(r"[a-z0-9-]{1,40}", p["p_id"])
+        old = next((r for r in self.rows if r["id"] == p["p_id"]), None)
+        row = {"id": p["p_id"], "name": p["p_name"], "note": p["p_note"], "price_cents": p["p_price_cents"],
+               "pfand": p["p_pfand"], "active": p["p_active"]}
+        if old is None:
+            row.update(category="Sonstiges", sort=999)
+        return self._upsert(self.rows, "id", row, p["p_changed_at"])
+
+    def _save_event(self, p):
+        assert re.fullmatch(r"[a-z0-9-]{1,40}", p["p_id"])
+        row = {"id": p["p_id"], "name": p["p_name"], "subtitle": p["p_subtitle"], "active": p["p_active"]}
+        return self._upsert(self.events, "id", row, p["p_changed_at"])
+
+    def _save_layout(self, p):
+        ev = next(e for e in self.events if e["id"] == p["p_event_id"])
+        if ev.get("layout_changed_at", "") >= p["p_changed_at"]:
+            return False
+        for entry in p["p_layout"]:
+            assert set(entry) == {"item_id", "category", "sort"}, entry
+            assert any(r["id"] == entry["item_id"] for r in self.rows), entry
+        self.event_items = [x for x in self.event_items if x["event_id"] != ev["id"]] + [
+            {"event_id": ev["id"], **entry} for entry in p["p_layout"]]
+        ev["layout_changed_at"] = p["p_changed_at"]
+        return True
 
 
 @pytest.fixture
