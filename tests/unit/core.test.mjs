@@ -359,6 +359,33 @@ test("reportParams: ungültiges Event wird abgelehnt", () => {
   }
 });
 
+test("reportEventOptions: Katalog und Bericht zusammengeführt, nur gültige IDs, nach Name sortiert", () => {
+  const catalog = [{ id: "wm-2026", name: "Weihnachtsmarkt 2026", active: true }, { id: "fest-2025", name: " Sommerfest ", active: false }];
+  const report = [
+    { event_id: "wm-2026", name: null },          // Name aus dem Katalog bleibt
+    { event_id: "alt-2024", name: null },         // unbekannt → ID als Name
+    { event_id: null, name: null },               // ohne Event: kein Filter
+    { event_id: "<b>x</b>", name: "Böse" },       // ungültige ID
+    { event_id: "neu", name: "Zirkus" },
+  ];
+  assert.deepEqual(Core.reportEventOptions(catalog, report), [
+    { id: "alt-2024", name: "alt-2024" },
+    { id: "fest-2025", name: "Sommerfest" },
+    { id: "wm-2026", name: "Weihnachtsmarkt 2026" },
+    { id: "neu", name: "Zirkus" },
+  ]);
+  assert.deepEqual(Core.reportEventOptions([{ id: "a", name: "" }], [{ event_id: "a", name: "Aa" }]), [{ id: "a", name: "Aa" }]);
+  assert.deepEqual(Core.reportEventOptions(null, undefined, "x", [null, 5]), []);
+});
+
+test("reportEventLabel: Name, sonst ID, sonst „ohne Event“", () => {
+  assert.equal(Core.reportEventLabel({ event_id: "wm", name: "Markt" }), "Markt");
+  assert.equal(Core.reportEventLabel({ event_id: "wm", name: null }), "wm");
+  assert.equal(Core.reportEventLabel({ event_id: "<b>x</b>", name: "" }), "<b>x</b>");
+  assert.equal(Core.reportEventLabel({ event_id: null, name: null }), "ohne Event");
+  assert.equal(Core.reportEventLabel(null), "ohne Event");
+});
+
 test("reportParams: lehnt alles Ungültige ab", () => {
   const bad = [
     { from: "2026-02-30", to: "2026-03-01" },

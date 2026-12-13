@@ -547,6 +547,31 @@
     return { ok: true, params };
   }
 
+  /**
+   * Auswahlliste für den Event-Filter: Events aus Katalog(en) und Bericht
+   * ({id|event_id, name}) zusammengeführt. Nur gültige IDs; fehlt der Name, gilt die ID.
+   */
+  function reportEventOptions(...lists) {
+    const names = new Map();
+    for (const list of lists) {
+      if (!Array.isArray(list)) continue;
+      for (const e of list) {
+        const id = isObj(e) ? (e.id ?? e.event_id) : null;
+        if (!validId(id)) continue;
+        const name = cleanText(e.name, LIMITS.nameMax);
+        if (name || !names.has(id)) names.set(id, name || id);
+      }
+    }
+    return [...names].map(([id, name]) => ({ id, name })).sort((a, b) => a.name.localeCompare(b.name, "de"));
+  }
+
+  /** Beschriftung einer Zeile der Event-Aufschlüsselung */
+  function reportEventLabel(row) {
+    const name = isObj(row) ? cleanText(row.name, LIMITS.nameMax) : null;
+    if (name) return name;
+    return isObj(row) && typeof row.event_id === "string" && row.event_id ? row.event_id : "ohne Event";
+  }
+
   const toMin = (hhmm) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
   /** Liegt die Minute des Tages im Uhrzeit-Fenster? (gleiche Regel wie die Datenbank) */
@@ -630,7 +655,7 @@
   }
 
   return {
-    previewName, storagePrefix, loginDomain, sanitizeUsername, loginEmail, sanitizeDecimal, sanitizeDigits, parseGiven, centsToInput, validDate, reportParams, autoBucket, inWindow, timelineBuckets, isoDate, csvField,
+    previewName, storagePrefix, loginDomain, sanitizeUsername, loginEmail, sanitizeDecimal, sanitizeDigits, parseGiven, centsToInput, validDate, reportParams, reportEventOptions, reportEventLabel, autoBucket, inWindow, timelineBuckets, isoDate, csvField,
     LIMITS, cleanText, toCents, parseEuro, validateMenu, menuFromRows, validatePfandCents,
     validateCatalog, activeEvents, menuForEvent, adminOp, validateAdminOp, applyAdminOp, adminOpRequest,
     layoutOf, moveItem, moveCategory, addToLayout, removeFromLayout, slugify,
