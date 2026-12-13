@@ -113,3 +113,84 @@ test("validateSale: manipuliertes Event wird abgelehnt", () => {
     assert.equal(Core.validateSale({ ...sale, event_id: bad }), false, JSON.stringify(bad));
   }
 });
+
+/* ---------------- Admin-Änderungen (offline-fähig) ---------------- */
+
+const T = (h) => new Date(`2026-12-10T${String(h).padStart(2, "0")}:00:00Z`);
+const newItem = { id: "bratwurst", name: "Bratwurst", note: "mit Senf", price_cents: 300, pfand: 0, active: true };
+
+test("adminOp: baut gültige Änderungen mit Zeitpunkt und eigener ID", () => {
+  const op = Core.adminOp("item", { item: newItem }, T(10));
+  assert.equal(op.type, "item");
+  assert.equal(op.changed_at, "2026-12-10T10:00:00.000Z");
+  assert.match(op.id, /^[0-9a-f-]{36}$/);
+  assert.ok(Core.validateAdminOp(op));
+  assert.ok(Core.validateAdminOp(Core.adminOp("event", { event: { id: "fest", name: "Fest", subtitle: null, active: true } })));
+  assert.ok(Core.validateAdminOp(Core.adminOp("layout", { event_id: "fest", layout: [{ item_id: "wurst", category: "Essen", sort: 10 }] })));
+});
+
+test("validateAdminOp: lehnt manipulierte Warteschlangen-Einträge ab", () => {
+  const ok = Core.adminOp("item", { item: newItem }, T(10));
+  const layout = Core.adminOp("layout", { event_id: "fest", layout: [] }, T(10));
+  const bad = [
+    null, 5, { ...ok, type: "sql" }, { ...ok, id: "1; drop" }, { ...ok, changed_at: "gestern" },
+    { ...ok, extra: true }, { ...ok, item: { ...newItem, price_cents: -1 } }, { ...ok, item: { ...newItem, id: "A B" } },
+    { ...ok, item: { ...newItem, admin: true } }, { ...ok, item: { ...newItem, active: "ja" } },
+    { ...layout, event_id: "x y" }, { ...layout, layout: "[]" },
+    { ...layout, layout: [{ item_id: "a", category: "x", sort: 1, price_cents: 0 }] },
+    { ...layout, layout: [{ item_id: "a", category: "x", sort: 1 }, { item_id: "a", category: "y", sort: 2 }] },
+  ];
+  for (const op of bad) assert.equal(Core.validateAdminOp(op), false, JSON.stringify(op));
+});
+
+test("applyAdminOp: neuer Artikel ist sofort lokal da (auch offline)", () => {
+  const c = Core.applyAdminOp(Core.validateCatalog(catalog()), Core.adminOp("item", { item: newItem }, T(10)));
+  assert.equal(c.items.find((i) => i.id === "bratwurst").price_cents, 300);
+});
+
+test("applyAdminOp: letzte Änderung gewinnt, ältere wird ignoriert", () => {
+  let c = Core.validateCatalog(catalog());
+  c = Core.applyAdminOp(c, Core.adminOp("item", { item: { ...newItem, price_cents: 350 } }, T(11)));
+  c = Core.applyAdminOp(c, Core.adminOp("item", { item: { ...newItem, price_cents: 100 } }, T(10)));
+  assert.equal(c.items.find((i) => i.id === "bratwurst").price_cents, 350);
+});
+
+test("applyAdminOp: Event anlegen und deaktivieren", () => {
+  let c = Core.validateCatalog(catalog());
+  c = Core.applyAdminOp(c, Core.adminOp("event", { event: { id: "fest", name: "Fest", subtitle: "Hof", active: true } }, T(10)));
+  assert.deepEqual(Core.activeEvents(c).map((e) => e.id), ["weihnachtsmarkt", "sommerfest", "fest"]);
+  c = Core.applyAdminOp(c, Core.adminOp("event", { event: { id: "sommerfest", name: "Sommerfest", subtitle: null, active: false } }, T(11)));
+  assert.deepEqual(Core.activeEvents(c).map((e) => e.id), ["weihnachtsmarkt", "fest"]);
+});
+
+test("applyAdminOp: Anordnung ersetzt nur die des einen Events", () => {
+  let c = Core.validateCatalog(catalog());
+  c = Core.applyAdminOp(c, Core.adminOp("layout", { event_id: "sommerfest", layout: [
+    { item_id: "wurst", category: "Grill", sort: 10 }, { item_id: "punsch", category: "Getränke", sort: 20 },
+  ] }, T(10)));
+  assert.deepEqual(Core.menuForEvent(c, "sommerfest").map((x) => [x.category, x.items.map((i) => i.id)]),
+    [["Grill", ["wurst"]], ["Getränke", ["punsch"]]]);
+  assert.equal(Core.menuForEvent(c, "weihnachtsmarkt")[0].items.length, 2, "anderes Event unverändert");
+  const older = Core.applyAdminOp(c, Core.adminOp("layout", { event_id: "sommerfest", layout: [] }, T(9)));
+  assert.equal(Core.menuForEvent(older, "sommerfest").length, 2, "ältere Anordnung ignoriert");
+});
+
+test("applyAdminOp: Anordnung für unbekanntes Event ändert nichts", () => {
+  const c = Core.validateCatalog(catalog());
+  assert.deepEqual(Core.applyAdminOp(c, Core.adminOp("layout", { event_id: "gibtsnicht", layout: [] }, T(10))), c);
+});
+
+test("adminOpRequest: übersetzt in die typisierten Datenbank-Funktionen", () => {
+  assert.deepEqual(Core.adminOpRequest(Core.adminOp("item", { item: newItem }, T(10))), {
+    path: "/rest/v1/rpc/kasse_admin_save_item",
+    body: { p_id: "bratwurst", p_name: "Bratwurst", p_note: "mit Senf", p_price_cents: 300, p_pfand: 0, p_active: true,
+            p_changed_at: "2026-12-10T10:00:00.000Z" },
+  });
+  assert.deepEqual(Core.adminOpRequest(Core.adminOp("event", { event: { id: "fest", name: "Fest", subtitle: null, active: false } }, T(10))).body,
+    { p_id: "fest", p_name: "Fest", p_subtitle: null, p_active: false, p_changed_at: "2026-12-10T10:00:00.000Z" });
+  const layout = [{ item_id: "wurst", category: "Essen", sort: 10 }];
+  assert.deepEqual(Core.adminOpRequest(Core.adminOp("layout", { event_id: "fest", layout }, T(10))), {
+    path: "/rest/v1/rpc/kasse_admin_save_layout",
+    body: { p_event_id: "fest", p_layout: layout, p_changed_at: "2026-12-10T10:00:00.000Z" },
+  });
+});

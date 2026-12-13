@@ -205,6 +205,98 @@
     return validateMenu([...cats].map(([category, list]) => ({ category, items: list })));
   }
 
+  /* ---------- Admin-Änderungen (offline-fähig) ----------
+   * Jede Änderung wird sofort auf den lokalen Katalog angewendet und in eine
+   * Warteschlange gelegt. Wie in der Datenbank gilt: die zuletzt gemachte
+   * Änderung gewinnt, ältere werden ignoriert.
+   */
+  const OP_FIELDS = { item: ["item"], event: ["event"], layout: ["event_id", "layout"] };
+  const ITEM_KEYS = ["id", "name", "note", "price_cents", "pfand", "active"];
+  const EVENT_KEYS = ["id", "name", "subtitle", "active"];
+  const LAYOUT_KEYS = ["item_id", "category", "sort"];
+  const LAYOUT_MAX = 500;
+
+  function adminOp(type, payload, now = new Date()) {
+    return { id: uuid(), type, changed_at: now.toISOString(), ...payload };
+  }
+
+  /** Genau diese Felder, active als Boolean, Texte schon bereinigt (nichts wird still geändert) */
+  const validOpRow = (row, keys, validate, texts) => {
+    if (!sameKeys(row, keys) || typeof row.active !== "boolean") return false;
+    const v = validate(row);
+    return Boolean(v) && texts.every((k) => v[k] === row[k]);
+  };
+  const validOpLayout = (eventId, layout) => {
+    if (!validId(eventId) || !Array.isArray(layout) || layout.length > LAYOUT_MAX) return false;
+    const seen = new Set();
+    for (const l of layout) {
+      if (!sameKeys(l, LAYOUT_KEYS) || seen.has(l.item_id)) return false;
+      const v = validateEventItem({ event_id: eventId, ...l });
+      if (!v || v.category !== l.category) return false;
+      seen.add(l.item_id);
+    }
+    return true;
+  };
+
+  /** Prüft eine Änderung (z. B. aus der lokalen Warteschlange) vor dem Senden */
+  function validateAdminOp(op) {
+    if (!isObj(op) || !hasOwn(OP_FIELDS, op.type)) return false;
+    if (!sameKeys(op, ["id", "type", "changed_at", ...OP_FIELDS[op.type]])) return false;
+    if (typeof op.id !== "string" || !UUID_RE.test(op.id) || !validTime(op.changed_at)) return false;
+    return OP_PAYLOAD[op.type](op);
+  }
+  const OP_PAYLOAD = {
+    item: (op) => validOpRow(op.item, ITEM_KEYS, validateCatalogItem, ["name", "note"]),
+    event: (op) => validOpRow(op.event, EVENT_KEYS, validateEvent, ["name", "subtitle"]),
+    layout: (op) => validOpLayout(op.event_id, op.layout),
+  };
+
+  /** Ist die Änderung neuer als der Stand der Zeile? Ohne Zeitstempel = uralt */
+  const isNewer = (op, row, field = "changed_at") =>
+    !row || !validTime(row[field]) || Date.parse(op.changed_at) > Date.parse(row[field]);
+
+  function upsertNewer(list, row, op) {
+    const old = list.find((x) => x.id === row.id);
+    if (!isNewer(op, old)) return list;
+    const next = { ...row, changed_at: op.changed_at };
+    return old ? list.map((x) => (x === old ? next : x)) : [...list, next];
+  }
+
+  /** Änderung auf den lokalen Katalog anwenden → neuer Katalog */
+  function applyAdminOp(catalog, op) {
+    if (op.type === "item") return { ...catalog, items: upsertNewer(catalog.items, op.item, op) };
+    if (op.type === "event") return { ...catalog, events: upsertNewer(catalog.events, op.event, op) };
+    return replaceLayout(catalog, op);
+  }
+
+  /** Die komplette Anordnung eines Events ersetzen, falls die Änderung neuer ist */
+  function replaceLayout(catalog, op) {
+    const ev = catalog.events.find((e) => e.id === op.event_id);
+    if (!ev || !isNewer(op, ev, "layout_changed_at")) return catalog;
+    return validateCatalog({
+      items: catalog.items,
+      events: catalog.events.map((e) => (e === ev ? { ...e, layout_changed_at: op.changed_at } : e)),
+      eventItems: [
+        ...catalog.eventItems.filter((x) => x.event_id !== op.event_id),
+        ...op.layout.map((l) => ({ event_id: op.event_id, ...l })),
+      ],
+    });
+  }
+
+  /** Änderung → Aufruf der passenden Datenbank-Funktion (typisierte Parameter) */
+  function adminOpRequest(op) {
+    const rpc = (name, body) => ({ path: `/rest/v1/rpc/kasse_admin_save_${name}`, body: { ...body, p_changed_at: op.changed_at } });
+    if (op.type === "item") {
+      const it = op.item;
+      return rpc("item", { p_id: it.id, p_name: it.name, p_note: it.note, p_price_cents: it.price_cents, p_pfand: it.pfand, p_active: it.active });
+    }
+    if (op.type === "event") {
+      const ev = op.event;
+      return rpc("event", { p_id: ev.id, p_name: ev.name, p_subtitle: ev.subtitle, p_active: ev.active });
+    }
+    return rpc("layout", { p_event_id: op.event_id, p_layout: op.layout });
+  }
+
   function validatePfandCents(v) {
     return isInt(v, 0, LIMITS.pfandMaxCents) ? v : null;
   }
@@ -467,7 +559,7 @@
   return {
     previewName, storagePrefix, loginDomain, sanitizeUsername, loginEmail, sanitizeDecimal, sanitizeDigits, parseGiven, centsToInput, validDate, reportParams, autoBucket, inWindow, timelineBuckets, isoDate, csvField,
     LIMITS, cleanText, toCents, parseEuro, validateMenu, menuFromRows, validatePfandCents,
-    validateCatalog, activeEvents, menuForEvent,
+    validateCatalog, activeEvents, menuForEvent, adminOp, validateAdminOp, applyAdminOp, adminOpRequest,
     cleanDeviceName, computeTotals, uuid, buildSale, validateSale, validSupabaseUrl,
   };
 });
