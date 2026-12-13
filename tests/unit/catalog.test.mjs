@@ -263,3 +263,94 @@ test("slugify: ID aus dem Namen, eindeutig", () => {
   assert.match(second, /^x+-2$/);
   assert.ok(second.length <= 40, "höchstens 40 Zeichen wie in der Datenbank");
 });
+
+/* ---------------- Kategorien nebeneinander (Tablet) ---------------- */
+
+const C = (...rows) => rows.map(([category, beside]) => ({ category, beside }));
+const catsLayout = () => L(["a", "Heiß", 10], ["b", "Bier", 20], ["c", "Schnaps", 30], ["d", "Essen", 40]);
+const rowsOf = (layout, cats) => Core.categoryRows(layout, cats);
+
+test("validateCatalog: Kategorie-Anordnung prüfen, fehlt sie → leer", () => {
+  assert.deepEqual(Core.validateCatalog(catalog()).eventCategories, []);
+  const raw = { ...catalog(), eventCategories: [
+    { event_id: "sommerfest", category: "Essen", beside: true },
+    { event_id: "sommerfest", category: "Essen", beside: false },      // doppelt
+    { event_id: "gibtsnicht", category: "Essen", beside: true },       // Event fehlt
+    { event_id: "sommerfest", category: "", beside: true },
+    { event_id: "sommerfest", category: "x", beside: "ja" },
+  ] };
+  assert.deepEqual(Core.validateCatalog(raw).eventCategories, [{ event_id: "sommerfest", category: "Essen", beside: true }]);
+});
+
+test("categoriesOf: Kategorien eines Events in Reihenfolge mit Merkmal", () => {
+  const c = Core.validateCatalog({ ...catalog(), eventCategories: [{ event_id: "sommerfest", category: "Essen", beside: true }] });
+  assert.deepEqual(Core.categoriesOf(c, "sommerfest"), C(["Getränke", false], ["Essen", true]));
+  assert.deepEqual(Core.categoriesOf(c, "weihnachtsmarkt"), C(["Heißes", false]));
+});
+
+test("categoryRows: Zeilen aus Reihenfolge + nebeneinander", () => {
+  assert.deepEqual(rowsOf(catsLayout(), C(["Bier", true], ["Essen", true])), [["Heiß", "Bier"], ["Schnaps", "Essen"]]);
+  assert.deepEqual(rowsOf(catsLayout(), []), [["Heiß"], ["Bier"], ["Schnaps"], ["Essen"]]);
+  assert.deepEqual(rowsOf(catsLayout(), C(["Heiß", true])), [["Heiß"], ["Bier"], ["Schnaps"], ["Essen"]], "erste kann nicht daneben");
+});
+
+test("placeCategory: rechts neben eine andere ziehen", () => {
+  const r = Core.placeCategory(catsLayout(), [], "Essen", "Heiß", "right");
+  assert.deepEqual(rowsOf(r.layout, r.categories), [["Heiß", "Essen"], ["Bier"], ["Schnaps"]]);
+  assert.deepEqual(shape(r.layout), ["Heiß:a", "Essen:d", "Bier:b", "Schnaps:c"]);
+});
+
+test("placeCategory: links neben eine andere ziehen", () => {
+  const r = Core.placeCategory(catsLayout(), [], "Essen", "Heiß", "left");
+  assert.deepEqual(rowsOf(r.layout, r.categories), [["Essen", "Heiß"], ["Bier"], ["Schnaps"]]);
+});
+
+test("placeCategory: über / unter eine Zeile ziehen (neue Zeile)", () => {
+  const cats = C(["Bier", true]);                       // [Heiß, Bier], [Schnaps], [Essen]
+  let r = Core.placeCategory(catsLayout(), cats, "Essen", "Bier", "above");
+  assert.deepEqual(rowsOf(r.layout, r.categories), [["Essen"], ["Heiß", "Bier"], ["Schnaps"]]);
+  r = Core.placeCategory(catsLayout(), cats, "Schnaps", "Heiß", "below");
+  assert.deepEqual(rowsOf(r.layout, r.categories), [["Heiß", "Bier"], ["Schnaps"], ["Essen"]]);
+  r = Core.placeCategory(catsLayout(), cats, "Essen", "Heiß", "below");
+  assert.deepEqual(rowsOf(r.layout, r.categories), [["Heiß", "Bier"], ["Essen"], ["Schnaps"]]);
+});
+
+test("placeCategory: wer aus einer Zeile wegzieht, lässt den Nachbarn nicht in die Zeile davor rutschen", () => {
+  const cats = C(["Schnaps", true]);                    // [Heiß], [Bier, Schnaps], [Essen]
+  const r = Core.placeCategory(catsLayout(), cats, "Bier", "Essen", "right");
+  assert.deepEqual(rowsOf(r.layout, r.categories), [["Heiß"], ["Schnaps"], ["Essen", "Bier"]]);
+});
+
+test("placeCategory: auf sich selbst oder unbekannt ändert nichts", () => {
+  const layout = catsLayout();
+  for (const [cat, target] of [["Bier", "Bier"], ["Zz", "Bier"], ["Bier", "Zz"]]) {
+    const r = Core.placeCategory(layout, [], cat, target, "right");
+    assert.deepEqual(rowsOf(r.layout, r.categories), [["Heiß"], ["Bier"], ["Schnaps"], ["Essen"]]);
+  }
+});
+
+test("toggleBeside: Knopf ⇆ stellt neben die vorherige bzw. zurück", () => {
+  let cats = Core.toggleBeside(catsLayout(), [], "Bier");
+  assert.deepEqual(rowsOf(catsLayout(), cats), [["Heiß", "Bier"], ["Schnaps"], ["Essen"]]);
+  cats = Core.toggleBeside(catsLayout(), cats, "Bier");
+  assert.deepEqual(rowsOf(catsLayout(), cats), [["Heiß"], ["Bier"], ["Schnaps"], ["Essen"]]);
+  assert.deepEqual(Core.toggleBeside(catsLayout(), [], "Heiß"), C(["Heiß", false], ["Bier", false], ["Schnaps", false], ["Essen", false]), "erste geht nicht");
+});
+
+test("Anordnung mit Kategorien: Änderung, Prüfung, lokal anwenden, senden", () => {
+  const layout = L(["wurst", "Essen", 10], ["gluehwein", "Getränke", 20]);
+  const categories = C(["Essen", false], ["Getränke", true]);
+  const op = Core.adminOp("layout", { event_id: "sommerfest", layout, categories }, T(10));
+  assert.ok(Core.validateAdminOp(op));
+  assert.ok(Core.validateAdminOp(Core.adminOp("layout", { event_id: "sommerfest", layout }, T(10))), "ältere Änderung ohne Kategorien");
+  for (const bad of [{ ...op, categories: "x" }, { ...op, categories: [{ category: "x", beside: "ja" }] },
+    { ...op, categories: [{ category: "x", beside: true, w: 1 }] }, { ...op, categories: C(["x", true], ["x", false]) }]) {
+    assert.equal(Core.validateAdminOp(bad), false, JSON.stringify(bad.categories));
+  }
+  const c = Core.applyAdminOp(Core.validateCatalog(catalog()), op);
+  assert.deepEqual(Core.categoriesOf(c, "sommerfest"), categories);
+  assert.deepEqual(Core.adminOpRequest(op).body.p_categories, categories);
+  const plain = Core.applyAdminOp(c, Core.adminOp("layout", { event_id: "sommerfest", layout }, T(11)));
+  assert.deepEqual(Core.categoriesOf(plain, "sommerfest"), C(["Essen", false], ["Getränke", false]), "ohne Kategorien = untereinander");
+  assert.equal("p_categories" in Core.adminOpRequest(Core.adminOp("layout", { event_id: "x", layout }, T(10))).body, false);
+});

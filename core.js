@@ -182,7 +182,16 @@
     const eventIds = new Set(events.map((e) => e.id));
     const eventItems = uniqueValid(c.eventItems, validateEventItem, (x) => `${x.event_id}/${x.item_id}`)
       .filter((x) => eventIds.has(x.event_id) && itemIds.has(x.item_id));
-    return { items, events, eventItems };
+    // Optional (ältere Daten haben sie nicht): Kategorien nebeneinander
+    const eventCategories = uniqueValid(Array.isArray(c.eventCategories) ? c.eventCategories : [],
+      validateEventCategory, (x) => `${x.event_id}/${x.category}`).filter((x) => eventIds.has(x.event_id));
+    return { items, events, eventItems, eventCategories };
+  }
+
+  function validateEventCategory(r) {
+    if (!isObj(r) || !validId(r.event_id) || typeof r.beside !== "boolean") return null;
+    const category = cleanText(r.category, LIMITS.categoryMax);
+    return category ? { event_id: r.event_id, category, beside: r.beside } : null;
   }
 
   function activeEvents(catalog) {
@@ -213,6 +222,8 @@
   const EVENT_KEYS = ["id", "name", "subtitle", "active"];
   const LAYOUT_KEYS = ["item_id", "category", "sort"];
   const LAYOUT_MAX = 500;
+  const CATEGORY_KEYS = ["category", "beside"];
+  const CATEGORIES_MAX = 100;
 
   function adminOp(type, payload, now = new Date()) {
     return { id: uuid(), type, changed_at: now.toISOString(), ...payload };
@@ -236,17 +247,31 @@
     return true;
   };
 
+  const validOpCategories = (cats) => {
+    if (!Array.isArray(cats) || cats.length > CATEGORIES_MAX) return false;
+    const seen = new Set();
+    for (const c of cats) {
+      if (!sameKeys(c, CATEGORY_KEYS) || seen.has(c.category)) return false;
+      const v = validateEventCategory({ event_id: "x", ...c });
+      if (!v || v.category !== c.category) return false;
+      seen.add(c.category);
+    }
+    return true;
+  };
+
   /** Prüft eine Änderung (z. B. aus der lokalen Warteschlange) vor dem Senden */
   function validateAdminOp(op) {
     if (!isObj(op) || !hasOwn(OP_FIELDS, op.type)) return false;
-    if (!sameKeys(op, ["id", "type", "changed_at", ...OP_FIELDS[op.type]])) return false;
+    // Anordnung: "categories" ist optional (ältere Änderungen in der Warteschlange haben es nicht)
+    const optional = op.type === "layout" && hasOwn(op, "categories") ? ["categories"] : [];
+    if (!sameKeys(op, ["id", "type", "changed_at", ...OP_FIELDS[op.type], ...optional])) return false;
     if (typeof op.id !== "string" || !UUID_RE.test(op.id) || !validTime(op.changed_at)) return false;
     return OP_PAYLOAD[op.type](op);
   }
   const OP_PAYLOAD = {
     item: (op) => validOpRow(op.item, ITEM_KEYS, validateCatalogItem, ["name", "note"]),
     event: (op) => validOpRow(op.event, EVENT_KEYS, validateEvent, ["name", "subtitle"]),
-    layout: (op) => validOpLayout(op.event_id, op.layout),
+    layout: (op) => validOpLayout(op.event_id, op.layout) && (!hasOwn(op, "categories") || validOpCategories(op.categories)),
   };
 
   /** Ist die Änderung neuer als der Stand der Zeile? Ohne Zeitstempel = uralt */
@@ -278,6 +303,10 @@
         ...catalog.eventItems.filter((x) => x.event_id !== op.event_id),
         ...op.layout.map((l) => ({ event_id: op.event_id, ...l })),
       ],
+      eventCategories: [
+        ...catalog.eventCategories.filter((x) => x.event_id !== op.event_id),
+        ...(op.categories || []).map((c) => ({ event_id: op.event_id, ...c })),
+      ],
     });
   }
 
@@ -292,7 +321,9 @@
       const ev = op.event;
       return rpc("event", { p_id: ev.id, p_name: ev.name, p_subtitle: ev.subtitle, p_active: ev.active });
     }
-    return rpc("layout", { p_event_id: op.event_id, p_layout: op.layout });
+    const body = { p_event_id: op.event_id, p_layout: op.layout };
+    if (op.categories) body.p_categories = op.categories;
+    return rpc("layout", body);
   }
 
   /* ---------- Anordnungs-Editor ----------
@@ -339,6 +370,84 @@
     if (i < 0 || j < 0 || j >= groups.length) return layout;
     [groups[i], groups[j]] = [groups[j], groups[i]];
     return normalizeLayout(groups.flatMap(([, list]) => list));
+  }
+
+  /* ---------- Kategorien nebeneinander (Tablet) ----------
+   * categories = [{category, beside}] – beside: steht rechts neben der vorherigen
+   * Kategorie. Die Reihenfolge der Kategorien kommt immer aus der Anordnung.
+   */
+
+  /** Kategorien der Anordnung in Reihenfolge, mit Merkmal (erste nie daneben) */
+  function categoriesFor(layout, categories) {
+    const beside = new Map(categories.map((c) => [c.category, c.beside]));
+    return groupByCategory(layout).map(([category], i) => ({ category, beside: i > 0 && beside.get(category) === true }));
+  }
+
+  function categoriesOf(catalog, eventId) {
+    return categoriesFor(layoutOf(catalog, eventId), catalog.eventCategories.filter((c) => c.event_id === eventId));
+  }
+
+  /** Zeilen: [[Kategorie, …], …] */
+  function categoryRows(layout, categories) {
+    const rows = [];
+    for (const c of categoriesFor(layout, categories)) {
+      if (c.beside) rows[rows.length - 1].push(c.category);
+      else rows.push([c.category]);
+    }
+    return rows;
+  }
+
+  /** Anordnung in neue Kategorie-Reihenfolge bringen */
+  function orderLayout(layout, order) {
+    const groups = new Map(groupByCategory(layout));
+    return normalizeLayout(order.flatMap((c) => groups.get(c)));
+  }
+
+  /**
+   * Kategorie an eine andere ziehen. where: "left"/"right" = in deren Zeile,
+   * "above"/"below" = als eigene Zeile vor/nach deren Zeile.
+   * Rückgabe: { layout, categories }
+   */
+  function placeCategory(layout, categories, category, target, where) {
+    let cats = categoriesFor(layout, categories);
+    const known = (name) => cats.some((c) => c.category === name);
+    if (category === target || !known(category) || !known(target)) return { layout, categories: cats };
+    // Herausnehmen; ein Nachbar rechts davon beginnt dann die Zeile
+    const i = cats.findIndex((c) => c.category === category);
+    if (!cats[i].beside && cats[i + 1] && cats[i + 1].beside) cats[i + 1] = { ...cats[i + 1], beside: false };
+    cats = cats.filter((_, k) => k !== i);
+
+    const t = cats.findIndex((c) => c.category === target);
+    const [rowStart, rowEnd] = rowBounds(cats, t);
+
+    const moving = { category, beside: false };
+    if (where === "right") {
+      moving.beside = true;
+      cats.splice(t + 1, 0, moving);
+    } else if (where === "left") {
+      moving.beside = cats[t].beside;
+      cats[t] = { ...cats[t], beside: true };
+      cats.splice(t, 0, moving);
+    } else if (where === "above") {
+      cats.splice(rowStart, 0, moving);
+    } else {
+      cats.splice(rowEnd + 1, 0, moving);
+    }
+    return { layout: orderLayout(layout, cats.map((c) => c.category)), categories: cats };
+  }
+
+  /** Erste und letzte Position der Zeile, in der cats[i] steht */
+  function rowBounds(cats, i) {
+    let start = i, end = i;
+    while (start > 0 && cats[start].beside) start--;
+    while (cats[end + 1] && cats[end + 1].beside) end++;
+    return [start, end];
+  }
+
+  /** Knopf ⇆: neben die vorherige Kategorie stellen bzw. wieder darunter */
+  function toggleBeside(layout, categories, category) {
+    return categoriesFor(layout, categories).map((c, i) =>
+      (c.category === category && i > 0 ? { ...c, beside: !c.beside } : c));
   }
 
   function addToLayout(layout, itemId, category) {
@@ -659,6 +768,7 @@
     LIMITS, cleanText, toCents, parseEuro, validateMenu, menuFromRows, validatePfandCents,
     validateCatalog, activeEvents, menuForEvent, adminOp, validateAdminOp, applyAdminOp, adminOpRequest,
     layoutOf, moveItem, moveCategory, addToLayout, removeFromLayout, slugify,
+    categoriesFor, categoriesOf, categoryRows, placeCategory, toggleBeside,
     cleanDeviceName, computeTotals, uuid, buildSale, validateSale, validSupabaseUrl,
   };
 });
