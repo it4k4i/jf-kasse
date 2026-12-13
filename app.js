@@ -88,6 +88,7 @@
   // ready: Map(id → Anzahl schon fertig) – nur Anzeige, wird nicht gespeichert
   const state = { cart: new Map(), returns: 0, given: 0, ready: new Map() };
   let editMode = false;
+  let adminMode = false;   // Editor für Admins (Artikel, Events, Anordnung)
   let checkMode = storage.get(CHECK_KEY) === true;
 
   const totals = () => Core.computeTotals(state.cart, state.returns, items, priceOf, pfandPrice());
@@ -112,6 +113,8 @@
   function renderMenu() {
     const root = $("#menu");
     root.classList.toggle("editing", editMode);
+    $("#adminBanner").hidden = !adminMode;
+    if (adminMode) return renderEditor(root);
     const frag = document.createDocumentFragment();
 
     for (const cat of menu) {
@@ -358,6 +361,7 @@
   /* ---------------- Bedienung ---------------- */
 
   $("#menu").addEventListener("click", (e) => {
+    if (adminMode) return editorClick(e);
     const t = e.target.closest(".tile");
     if (!t) return;
     if (editMode) openPriceDialog(t.dataset.id);
@@ -457,7 +461,10 @@
   function renderSync(s) {
     const btn = $("#syncBtn");
     btn.hidden = !s.enabled;
-    $("#reportTab").hidden = !(s.enabled && s.loggedIn && s.role === "admin");
+    const admin = s.enabled && s.loggedIn && s.role === "admin";
+    $("#reportTab").hidden = !admin;
+    $("#adminToggle").hidden = !admin;
+    if (!admin && adminMode) setAdminMode(false);
     if (!s.enabled) return;
     const open = s.pending + s.adminPending;   // Verkäufe + Admin-Änderungen
     let cls = "ok", label = "Alles gesendet";
@@ -605,7 +612,7 @@
 
   /** Daten aus Supabase/Speicher übernehmen. false = nichts Brauchbares dabei */
   function applyData(data) {
-    catalog = data.catalog && Core.activeEvents(data.catalog).length ? data.catalog : null;
+    catalog = data.catalog || null;   // auch ohne aktive Events (für den Editor)
     const events = eventChoices();
     if (!events.length) {
       currentEvent = null;
@@ -658,6 +665,129 @@
   eventDlg.addEventListener("cancel", (e) => { if (!currentEvent) e.preventDefault(); });
 
   $("#brand").addEventListener("click", () => { if (eventChoices().length > 1) askEvent(); });
+
+  /* ---------------- Editor (nur Admin) ----------------
+   * Jede Änderung wird zu einer Admin-Änderung (Core.adminOp), sofort lokal
+   * angewendet und über KasseSync gesendet – auch offline.
+   */
+
+  const itemDlg = $("#itemDialog");
+  let editItem = null;   // { id, isNew }
+
+  function setAdminMode(on) {
+    adminMode = on;
+    if (on && editMode) $("#editToggle").click();   // nicht beides gleichzeitig
+    $("#adminToggle").setAttribute("aria-pressed", String(on));
+    $("#adminToggle .long").textContent = on ? "Fertig" : "Bearbeiten";
+    $("#adminToggle .short").textContent = on ? "✓" : "✎";
+    if (on) refreshMenu();   // als Admin: auch Ausgeblendetes laden
+    renderMenu();
+  }
+
+  $("#adminToggle").addEventListener("click", () => setAdminMode(!adminMode));
+
+  const catalogItem = (id) => catalog && catalog.items.find((i) => i.id === id);
+  const currentLayout = () => (catalog && currentEvent ? Core.layoutOf(catalog, currentEvent.id) : []);
+
+  function moveButton(label, attrs, aria) {
+    const b = el("button", "move", label);
+    b.type = "button";
+    Object.assign(b.dataset, attrs);
+    b.setAttribute("aria-label", aria);
+    return b;
+  }
+
+  function editorTile(entry) {
+    const it = catalogItem(entry.item_id);
+    const wrap = el("div", `tile-wrap${it.active ? "" : " hidden-item"}`);
+    const t = tile(it.id, {
+      name: it.name,
+      note: it.active ? it.note : "ausgeblendet",
+      price: money(it.price_cents),
+      sub: it.pfand ? `${it.pfand} × Pfand` : null,
+    });
+    const moves = el("div", "moves");
+    moves.append(
+      moveButton("◀", { move: "-1", id: it.id }, `${it.name} nach vorne`),
+      moveButton("▶", { move: "1", id: it.id }, `${it.name} nach hinten`));
+    wrap.append(t, moves);
+    return wrap;
+  }
+
+  function editorHeading(category) {
+    const h = el("h2");
+    h.append(el("span", "cat-name", category),
+      moveButton("▲", { catMove: "-1", cat: category }, `Kategorie ${category} nach oben`),
+      moveButton("▼", { catMove: "1", cat: category }, `Kategorie ${category} nach unten`));
+    return h;
+  }
+
+  function renderEditor(root) {
+    const frag = document.createDocumentFragment();
+    if (!currentEvent) frag.append(el("p", "muted", "Kein Event gewählt – über „Events“ eins wählen oder anlegen."));
+    const layout = currentLayout().filter((l) => catalogItem(l.item_id));
+    for (const [category, list] of groupLayout(layout)) {
+      const sec = el("section", "cat");
+      const grid = el("div", "grid");
+      for (const entry of list) grid.append(editorTile(entry));
+      sec.append(editorHeading(category), grid);
+      frag.append(sec);
+    }
+    root.replaceChildren(frag);
+    $("#newItemBtn").hidden = $("#pickItemBtn").hidden = !currentEvent;
+    $("#overrideBanner").hidden = true;
+    $("#editBanner").hidden = true;
+  }
+
+  function groupLayout(layout) {
+    const cats = new Map();
+    for (const l of layout) {
+      if (!cats.has(l.category)) cats.set(l.category, []);
+      cats.get(l.category).push(l);
+    }
+    return cats;
+  }
+
+  function editorClick(e) {
+    const t = e.target.closest(".tile");
+    if (t) openItemDialog(t.dataset.id);
+  }
+
+  /* --- Artikel-Dialog --- */
+
+  function fillCategories(selected) {
+    const cats = [...groupLayout(currentLayout()).keys()];
+    const opts = cats.map((c) => { const o = el("option", null, c); o.value = c; return o; });
+    const add = el("option", null, "+ Neue Kategorie …");
+    add.value = "";
+    $("#itemCategory").replaceChildren(...opts, add);
+    $("#itemCategory").value = cats.includes(selected) ? selected : cats.length ? cats[0] : "";
+    $("#itemNewCat").value = "";
+    toggleNewCategory();
+  }
+
+  function toggleNewCategory() {
+    $("#itemNewCatField").hidden = $("#itemCategory").value !== "";
+  }
+
+  function openItemDialog(id) {
+    const it = id ? catalogItem(id) : null;
+    if (id && !it) return;
+    const entry = it && currentLayout().find((l) => l.item_id === it.id);
+    editItem = { id: it ? it.id : null };
+    $("#itemTitle").textContent = it ? it.name : "Neuer Artikel";
+    $("#itemName").value = it ? it.name : "";
+    $("#itemNote").value = it && it.note ? it.note : "";
+    $("#itemPrice").value = it ? (it.price_cents / 100).toFixed(2).replace(".", ",") : "";
+    $("#itemPfand").value = String(it ? it.pfand : 0);
+    $("#itemActive").checked = it ? it.active : true;
+    fillCategories(entry && entry.category);
+    $("#itemRemove").hidden = !entry;
+    $("#itemError").hidden = true;
+    itemDlg.showModal();
+  }
+
+  $("#itemCategory").addEventListener("change", toggleNewCategory);
 
   /* ---------------- Passwort ---------------- */
   // Reine Client-Sperre (statische Seite): hält Unbefugte vom Bedienen ab.
@@ -738,7 +868,7 @@
     $("#lock").hidden = true;
     $("#app").hidden = false;
     requestWakeLock();
-    if (catalog && !currentEvent) askEvent();
+    if (eventChoices().length && !currentEvent) askEvent();
   }
 
   $("#lockBtn").addEventListener("click", () => {

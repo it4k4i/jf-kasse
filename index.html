@@ -47,6 +47,7 @@
         <button id="themeToggle" class="btn ghost icon" type="button" aria-label="Dark Mode umschalten">◐</button>
         <button id="checkToggle" class="btn ghost" type="button" aria-pressed="false" title="Im Warenkorb abhaken, was schon fertig ist"><span class="long">Abhaken</span><span class="short">✓</span></button>
         <button id="editToggle" class="btn ghost" type="button" aria-pressed="false"><span class="long">Preise ändern</span><span class="short">Preise</span></button>
+        <button id="adminToggle" class="btn ghost" type="button" aria-pressed="false" hidden title="Artikel, Events und Anordnung bearbeiten"><span class="long">Bearbeiten</span><span class="short">✎</span></button>
         <button id="lockBtn" class="btn ghost" type="button">Sperren</button>
       </div>
     </header>
@@ -57,6 +58,16 @@
     </div>
     <div id="editBanner" class="banner edit" hidden>
       Bearbeitungsmodus: Kachel antippen, um den Preis zu ändern.
+    </div>
+
+    <div id="adminBanner" class="banner edit admin-banner" hidden>
+      <span>Kachel antippen zum Bearbeiten · ◀ ▶ ▲ ▼ zum Anordnen</span>
+      <span class="admin-actions">
+        <button id="newItemBtn" class="btn small" type="button">+ Artikel</button>
+        <button id="pickItemBtn" class="btn small" type="button">+ Vorhandener</button>
+        <button id="eventsBtn" class="btn small" type="button">Events</button>
+      </span>
+      <span id="adminError" class="error" hidden></span>
     </div>
 
     <main class="layout">
@@ -109,6 +120,48 @@
       <p id="priceError" class="error" hidden>Bitte einen gültigen Betrag eingeben, z. B. 2,50</p>
       <div class="dlg-actions">
         <button value="reset" class="btn">Standard</button>
+        <button value="cancel" class="btn">Abbrechen</button>
+        <button value="save" class="btn primary">Speichern</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="itemDialog">
+    <form id="itemForm" method="dialog" novalidate>
+      <h3 id="itemTitle"></h3>
+      <label class="field">
+        Name
+        <input id="itemName" maxlength="60" autocomplete="off">
+      </label>
+      <label class="field">
+        Hinweis (optional)
+        <input id="itemNote" maxlength="120" autocomplete="off">
+      </label>
+      <div class="field-row">
+        <label class="field">
+          Preis in €
+          <input id="itemPrice" type="text" inputmode="decimal" autocomplete="off" maxlength="7" placeholder="0,00">
+        </label>
+        <label class="field">
+          Pfand (Stück)
+          <input id="itemPfand" type="text" inputmode="numeric" autocomplete="off" maxlength="2">
+        </label>
+      </div>
+      <label class="field">
+        Kategorie
+        <select id="itemCategory"></select>
+      </label>
+      <label id="itemNewCatField" class="field" hidden>
+        Neue Kategorie
+        <input id="itemNewCat" maxlength="40" autocomplete="off" placeholder="z. B. Getränke">
+      </label>
+      <label class="check">
+        <input id="itemActive" type="checkbox">
+        In der Kasse anzeigen
+      </label>
+      <p id="itemError" class="error" hidden></p>
+      <div class="dlg-actions">
+        <button value="remove" class="btn" id="itemRemove">Aus Event entfernen</button>
         <button value="cancel" class="btn">Abbrechen</button>
         <button value="save" class="btn primary">Speichern</button>
       </div>
