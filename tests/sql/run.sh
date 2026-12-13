@@ -12,9 +12,8 @@ run() {
   psql "$1" -v ON_ERROR_STOP=1 -q -f tests/sql/test_report.sql
   psql "$1" -v ON_ERROR_STOP=1 -q -f tests/sql/test_events.sql
   psql "$1" -v ON_ERROR_STOP=1 -q -f tests/sql/test_admin.sql
-  # Startdaten müssen gültig sein (wird zurückgerollt)
-  { echo "begin;"; cat supabase/seed.sql; echo "rollback;"; } | psql "$1" -v ON_ERROR_STOP=1 -q
-  echo "seed.sql ist gültig."
+  # Startdaten müssen gültig und wiederholbar sein (wird zurückgerollt)
+  psql "$1" -v ON_ERROR_STOP=1 -q -f tests/sql/test_seed.sql
 }
 
 if [[ -n "${DATABASE_URL:-}" ]]; then

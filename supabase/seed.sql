@@ -22,6 +22,15 @@ on conflict (id) do update set
 -- damit alte Verkäufe in der Auswertung erhalten bleiben.
 update public.menu_items set active = false where id = 'schuss';
 
+-- Event für den Weihnachtsmarkt mit allen aktiven Artikeln. Eine schon
+-- vorhandene Anordnung (z. B. aus dem Editor) bleibt unangetastet.
+insert into public.events (id, name, subtitle) values
+  ('weihnachtsmarkt', 'Jugendfeuerwehr Weihnachtsmarkt', 'Feuerwehr Eppertshausen')
+on conflict (id) do nothing;
+insert into public.event_items (event_id, item_id, category, sort)
+  select 'weihnachtsmarkt', id, category, sort from public.menu_items where active
+on conflict do nothing;
+
 insert into public.settings (key, value) values ('pfand_cents', '100')
 on conflict (key) do update set value = excluded.value;
 
