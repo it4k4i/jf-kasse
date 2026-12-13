@@ -351,6 +351,9 @@ dialog h3 { margin: 0 0 .2rem; }
 .error { color: var(--price); font-size: .9rem; margin: .4rem 0 0; }
 .dlg-actions { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: .5rem; margin-top: 1rem; }
 .dlg-actions .btn { padding: .6rem .4rem; }
+.dlg-actions.single { grid-template-columns: 1fr; }
+.dlg-actions.two { grid-template-columns: 1fr 1fr; }
+#pickList { max-height: 55vh; overflow-y: auto; }
 
 /* ---------- Branch-Vorschau ---------- */
 .preview-banner {

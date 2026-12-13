@@ -222,3 +222,38 @@ def test_artikel_aus_event_entfernen(page, base_url, wm):
     until(page, "KasseSync.status().adminPending === 0")
     assert [i for i, _c in layout_rows(wm)] == ["kinderpunsch", "gluehwein-rot"]
     assert row(wm, "brettchen").get("active", True) is True       # nur aus dem Event, nicht gelöscht
+
+
+def test_neuer_artikel_mit_eindeutiger_id(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    page.click("#newItemBtn")
+    expect(page.locator("#itemTitle")).to_have_text("Neuer Artikel")
+    expect(page.locator("#itemRemove")).to_be_hidden()
+    fill_item(page, name="Kinderpunsch", price="1,50", pfand="0", category="Schnaps")
+    expect(page.locator("#itemDialog")).to_be_hidden()
+    assert tiles(page) == ["kinderpunsch", "gluehwein-rot", "brettchen", "kinderpunsch-2"]
+    until(page, "KasseSync.status().adminPending === 0")
+    assert [n for n, _p in wm.admin_calls] == ["save_item", "save_layout"]     # Artikel vor Anordnung
+    assert row(wm, "kinderpunsch-2")["price_cents"] == 150
+    assert layout_rows(wm)[-1] == ("kinderpunsch-2", "Schnaps")
+    page.click("#adminToggle")
+    tap(page, "kinderpunsch-2")
+    expect(page.locator("#total")).to_have_text("1,50\xa0€")
+
+
+def test_vorhandenen_artikel_hinzufuegen(page, base_url, wm):
+    wm.rows.append({"id": "eierlikoer", "category": "Liköre", "name": "Eierlikör", "note": None,
+                    "price_cents": 250, "pfand": 1, "sort": 4, "active": False})
+    wm.event_items = [x for x in wm.event_items if x["item_id"] != "brettchen"]
+    open_admin(page, base_url, wm)
+    page.click("#pickItemBtn")
+    expect(page.locator("#pickDialog")).to_be_visible()
+    expect(page.locator("#pickList button")).to_have_count(2)          # brettchen + ausgeblendeter eierlikoer
+    page.click('#pickList [data-pick="eierlikoer"]')
+    fill_item(page, new_category="Liköre", active=True)
+    assert categories(page) == ["Warm", "Liköre"]
+    until(page, "KasseSync.status().adminPending === 0")
+    assert row(wm, "eierlikoer")["active"] is True
+    assert layout_rows(wm)[-1] == ("eierlikoer", "Liköre")
+    page.click("#pickItemBtn")
+    expect(page.locator("#pickList button")).to_have_count(1)

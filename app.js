@@ -593,7 +593,9 @@
 
   async function refreshMenu() {
     const data = await Sync.fetchMenu();
-    if (data && applyData(data)) render();
+    if (!data || !applyData(data)) return;
+    render();
+    if (pickDlg.open) renderPickList();   // Admin-Katalog kam gerade erst an
   }
 
   /* ---------------- Events ---------------- */
@@ -806,6 +808,39 @@
   }
 
   $("#itemCategory").addEventListener("change", toggleNewCategory);
+  $("#newItemBtn").addEventListener("click", () => openItemDialog(null));
+
+  /* --- Vorhandenen Artikel ins Event holen --- */
+
+  const pickDlg = $("#pickDialog");
+
+  function renderPickList() {
+    const inEvent = new Set(currentLayout().map((l) => l.item_id));
+    const list = catalog.items
+      .filter((it) => !inEvent.has(it.id))
+      .sort((a, b) => a.name.localeCompare(b.name, "de"))
+      .map((it) => {
+        const b = el("button", "btn");
+        b.type = "button";
+        b.dataset.pick = it.id;
+        b.append(el("strong", null, it.name), el("small", null, `${money(it.price_cents)}${it.active ? "" : " · ausgeblendet"}`));
+        return b;
+      });
+    if (!list.length) list.push(el("p", "muted", "Alle Artikel sind schon in diesem Event."));
+    $("#pickList").replaceChildren(...list);
+  }
+
+  $("#pickItemBtn").addEventListener("click", () => {
+    renderPickList();
+    pickDlg.showModal();
+  });
+
+  $("#pickList").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-pick]");
+    if (!b) return;
+    pickDlg.close();
+    openItemDialog(b.dataset.pick);
+  });
   $("#itemPrice").addEventListener("input", (e) => {
     const clean = Core.sanitizeDecimal(e.target.value);
     if (clean !== e.target.value) e.target.value = clean;
