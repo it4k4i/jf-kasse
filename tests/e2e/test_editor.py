@@ -382,3 +382,57 @@ def test_xss_im_eventnamen_im_editor(page, base_url, wm):
     expect(page.locator("#eventAdminList")).to_contain_text(XSS)
     assert page.evaluate("window.__xss") is None
     assert page.locator("img[src=x]").count() == 0
+
+
+def test_offline_bearbeiten_bleibt_nach_neuladen_und_wird_spaeter_gesendet(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    wm.offline = True                                   # Server nicht erreichbar
+    edit_item(page, "kinderpunsch", name="Punsch offline")
+    page.click('[data-move="1"][data-id="kinderpunsch"]')
+    expect(page.locator("#syncCount")).to_have_text("2")
+    page.reload()
+    expect(page.locator('#menu .tile[data-id="kinderpunsch"] .name')).to_have_text("Punsch offline")
+    assert tiles(page) == ["gluehwein-rot", "kinderpunsch", "brettchen"]
+    wm.offline = False
+    page.evaluate("window.dispatchEvent(new Event('online'))")
+    until(page, "KasseSync.status().adminPending === 0")
+    assert row(wm, "kinderpunsch")["name"] == "Punsch offline"
+    assert layout_rows(wm)[:2] == [("gluehwein-rot", "Warm"), ("kinderpunsch", "Warm")]
+    expect(page.locator('#menu .tile[data-id="kinderpunsch"] .name')).to_have_text("Punsch offline")
+
+
+def test_abgelehnte_aenderung_zeigt_fehler_im_editor(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    wm.admin_fail_status = 400
+    edit_item(page, "kinderpunsch", name="Punsch")
+    expect(page.locator("#adminError")).to_contain_text("abgelehnt")
+
+
+def test_abmelden_beendet_den_editor(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    page.click("#syncBtn")
+    page.click("#logoutBtn")
+    expect(page.locator("#adminToggle")).to_be_hidden()
+    expect(page.locator("#adminBanner")).to_be_hidden()
+    expect(page.locator("#menu [data-move]")).to_have_count(0)
+    tap(page, "kinderpunsch")                                           # wieder normale Kasse
+    expect(page.locator("#cartLines .empty")).to_have_count(0)
+
+
+def test_preise_aendern_und_bearbeiten_schliessen_sich_aus(page, base_url, wm):
+    open_admin(page, base_url, wm, edit=False)
+    page.click("#editToggle")
+    page.click("#adminToggle")
+    expect(page.locator("#editToggle")).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#editBanner")).to_be_hidden()
+    page.click("#editToggle")
+    expect(page.locator("#adminToggle")).to_have_attribute("aria-pressed", "false")
+    expect(page.locator("#adminBanner")).to_be_hidden()
+
+
+def test_kopfzeile_passt_auf_das_handy(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    over = page.evaluate("document.documentElement.scrollWidth - window.innerWidth")
+    assert over <= 0
+    box = page.locator("#lockBtn").bounding_box()
+    assert box["x"] + box["width"] <= page.viewport_size["width"]

@@ -437,6 +437,7 @@
 
   $("#editToggle").addEventListener("click", () => {
     editMode = !editMode;
+    if (editMode && adminMode) setAdminMode(false);   // nicht beides gleichzeitig
     $("#editToggle").setAttribute("aria-pressed", String(editMode));
     $("#editToggle .long").textContent = editMode ? "Fertig" : "Preise ändern";
     $("#editToggle .short").textContent = editMode ? "Fertig" : "Preise";
@@ -465,6 +466,7 @@
     $("#reportTab").hidden = !admin;
     $("#adminToggle").hidden = !admin;
     if (!admin && adminMode) setAdminMode(false);
+    if (adminMode) showAdminError(s.lastError);
     if (!s.enabled) return;
     const open = s.pending + s.adminPending;   // Verkäufe + Admin-Änderungen
     let cls = "ok", label = "Alles gesendet";
@@ -695,9 +697,8 @@
   function setAdminMode(on) {
     adminMode = on;
     if (on && editMode) $("#editToggle").click();   // nicht beides gleichzeitig
-    $("#adminToggle").setAttribute("aria-pressed", String(on));
+    $("#adminToggle").setAttribute("aria-pressed", String(on));   // Handy: ✎ bleibt, gedrückt = hell
     $("#adminToggle .long").textContent = on ? "Fertig" : "Bearbeiten";
-    $("#adminToggle .short").textContent = on ? "✓" : "✎";
     if (on) refreshMenu();   // als Admin: auch Ausgeblendetes laden
     renderMenu();
   }
