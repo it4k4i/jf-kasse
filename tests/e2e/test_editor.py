@@ -68,3 +68,102 @@ def test_bearbeiten_modus_kachel_oeffnet_dialog_statt_warenkorb(page, base_url, 
     expect(page.locator("#adminBanner")).to_be_hidden()
     tap(page, "kinderpunsch")
     expect(page.locator("#cartLines .empty")).to_have_count(0)
+
+
+def edit_item(page, item_id, **fields):
+    page.click(f'#menu .tile[data-id="{item_id}"]')
+    fill_item(page, **fields)
+
+
+def fill_item(page, name=None, note=None, price=None, pfand=None, category=None, new_category=None, active=None):
+    expect(page.locator("#itemDialog")).to_be_visible()
+    for sel, v in (("#itemName", name), ("#itemNote", note), ("#itemPrice", price), ("#itemPfand", pfand)):
+        if v is not None:
+            page.fill(sel, v)
+    if category is not None:
+        page.select_option("#itemCategory", category)
+    if new_category is not None:
+        page.select_option("#itemCategory", "")
+        page.fill("#itemNewCat", new_category)
+    if active is not None:
+        page.set_checked("#itemActive", active)
+    page.click("#itemDialog button[value=save]")
+
+
+def row(sb, item_id):
+    return next(r for r in sb.rows if r["id"] == item_id)
+
+
+def test_artikel_aendern_wird_gespeichert(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    edit_item(page, "kinderpunsch", name="Punsch", note="heiß", price="2,50", pfand="2")
+    expect(page.locator("#itemDialog")).to_be_hidden()
+    expect(page.locator('#menu .tile[data-id="kinderpunsch"] .name')).to_have_text("Punsch")
+    until(page, "KasseSync.status().adminPending === 0")
+    r = row(wm, "kinderpunsch")
+    assert (r["name"], r["note"], r["price_cents"], r["pfand"], r["active"]) == ("Punsch", "heiß", 250, 2, True)
+    page.click("#adminToggle")
+    expect(page.locator('#menu .tile[data-id="kinderpunsch"] .price')).to_have_text("2,50\xa0€")
+
+
+def test_artikel_ausblenden_und_wieder_einblenden(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    edit_item(page, "kinderpunsch", active=False)
+    expect(page.locator('#menu .hidden-item .tile[data-id="kinderpunsch"]')).to_have_count(1)   # Admin sieht es noch
+    until(page, "KasseSync.status().adminPending === 0")
+    assert row(wm, "kinderpunsch")["active"] is False
+    page.click("#adminToggle")
+    expect(page.locator('#menu .tile[data-id="kinderpunsch"]')).to_have_count(0)                 # Kasse nicht
+    page.reload()                                                                                # wieder vom Server
+    page.click("#adminToggle")
+    edit_item(page, "kinderpunsch", active=True)
+    until(page, "KasseSync.status().adminPending === 0")
+    assert row(wm, "kinderpunsch")["active"] is True
+
+
+@pytest.mark.parametrize("field,value,msg", [
+    ("name", "   ", "Name"),
+    ("price", "", "Preis"),
+    ("pfand", "", "Pfand"),
+    ("pfand", "51", "Pfand"),
+])
+def test_artikel_eingaben_werden_geprueft(page, base_url, wm, field, value, msg):
+    open_admin(page, base_url, wm)
+    edit_item(page, "kinderpunsch", **{field: value})
+    expect(page.locator("#itemDialog")).to_be_visible()
+    expect(page.locator("#itemError")).to_contain_text(msg)
+    assert admin_box(page) == [] and not wm.admin_calls
+
+
+def test_preisfeld_laesst_nur_betraege_zu(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    page.click('#menu .tile[data-id="kinderpunsch"]')
+    page.fill("#itemPrice", "")
+    page.type("#itemPrice", "3a.5x")
+    expect(page.locator("#itemPrice")).to_have_value("3,5")
+    page.fill("#itemPfand", "")
+    page.type("#itemPfand", "x1y2z3")
+    expect(page.locator("#itemPfand")).to_have_value("12")
+
+
+def test_unveraendert_speichern_sendet_nichts(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    edit_item(page, "kinderpunsch")
+    expect(page.locator("#itemDialog")).to_be_hidden()
+    assert admin_box(page) == []
+
+
+XSS = '<img src=x onerror="window.__xss=1">'
+
+
+def test_xss_im_artikelnamen_ist_nur_text(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    edit_item(page, "kinderpunsch", name=XSS[:60], note=XSS)
+    expect(page.locator('#menu .tile[data-id="kinderpunsch"] .name')).to_have_text(XSS[:60])
+    until(page, "KasseSync.status().adminPending === 0")
+    page.click("#adminToggle")
+    expect(page.locator('#menu .tile[data-id="kinderpunsch"] .note')).to_have_text(XSS)
+    page.reload()
+    expect(page.locator('#menu .tile[data-id="kinderpunsch"] .name')).to_have_text(XSS[:60])
+    assert page.evaluate("window.__xss") is None
+    assert page.locator("#menu img").count() == 0

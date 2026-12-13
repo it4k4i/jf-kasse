@@ -788,6 +788,91 @@
   }
 
   $("#itemCategory").addEventListener("change", toggleNewCategory);
+  $("#itemPrice").addEventListener("input", (e) => {
+    const clean = Core.sanitizeDecimal(e.target.value);
+    if (clean !== e.target.value) e.target.value = clean;
+  });
+  $("#itemPfand").addEventListener("input", (e) => {
+    const clean = Core.sanitizeDigits(e.target.value, 2);
+    if (clean !== e.target.value) e.target.value = clean;
+  });
+
+  /** Eingaben prüfen → { item, category } oder { error } */
+  function readItemForm() {
+    const L = Core.LIMITS;
+    const name = Core.cleanText($("#itemName").value, L.nameMax);
+    if (!name) return { error: `Name: 1–${L.nameMax} Zeichen` };
+    const note = Core.cleanText($("#itemNote").value, L.noteMax, { allowEmpty: true });
+    if (note == null) return { error: `Hinweis: höchstens ${L.noteMax} Zeichen` };
+    const price = Core.parseEuro($("#itemPrice").value);
+    if (price == null) return { error: "Preis: gültigen Betrag eingeben, z. B. 2,50" };
+    const pfandText = $("#itemPfand").value.trim();
+    const pfand = /^\d{1,2}$/.test(pfandText) ? Number(pfandText) : NaN;
+    if (!(pfand >= 0 && pfand <= L.pfandPerItemMax)) return { error: `Pfand: 0–${L.pfandPerItemMax} Stück` };
+    const picked = $("#itemCategory").value;
+    const category = Core.cleanText(picked || $("#itemNewCat").value, L.categoryMax);
+    if (!category) return { error: `Kategorie: 1–${L.categoryMax} Zeichen` };
+    const id = editItem.id || Core.slugify(name, catalog.items.map((i) => i.id));
+    const item = { id, name, note: note || null, price_cents: price, pfand, active: $("#itemActive").checked };
+    return { item, category };
+  }
+
+  const ITEM_FIELDS = ["name", "note", "price_cents", "pfand", "active"];
+  const itemChanged = (old, item) => !old || ITEM_FIELDS.some((k) => old[k] !== item[k]);
+
+  function saveItem() {
+    const { item, category, error } = readItemForm();
+    if (error) return error;
+    if (itemChanged(catalogItem(item.id), item)) commit("item", { item });
+    const layout = currentLayout();
+    const entry = layout.find((l) => l.item_id === item.id);
+    if (!entry) saveLayout(Core.addToLayout(layout, item.id, category));
+    else if (entry.category !== category) saveLayout(Core.moveItem(layout, item.id, category, Infinity));
+    return null;
+  }
+
+  $("#itemForm").addEventListener("submit", (e) => {
+    const action = e.submitter ? e.submitter.value : "save";
+    if (action === "cancel") return;
+    const error = action === "remove" ? removeItem() : saveItem();
+    if (error) {
+      e.preventDefault();
+      $("#itemError").textContent = error;
+      $("#itemError").hidden = false;
+    }
+  });
+
+  function removeItem() {
+    saveLayout(Core.removeFromLayout(currentLayout(), editItem.id));
+    return null;
+  }
+
+  /* --- Änderungen anwenden und senden --- */
+
+  // Streng steigende Zeitstempel: zwei schnelle Änderungen dürfen sich nicht gleichen
+  let lastOpAt = 0;
+  function opTime() {
+    lastOpAt = Math.max(Date.now(), lastOpAt + 1);
+    return new Date(lastOpAt);
+  }
+
+  function commit(type, payload) {
+    const data = Sync.adminChange(Core.adminOp(type, payload, opTime()));
+    if (!data) {
+      showAdminError("Änderung ungültig – nicht gespeichert");
+      return false;
+    }
+    applyData(data);
+    render();
+    return true;
+  }
+
+  const saveLayout = (layout) => commit("layout", { event_id: currentEvent.id, layout });
+
+  function showAdminError(msg) {
+    $("#adminError").textContent = msg || "";
+    $("#adminError").hidden = !msg;
+  }
 
   /* ---------------- Passwort ---------------- */
   // Reine Client-Sperre (statische Seite): hält Unbefugte vom Bedienen ab.
