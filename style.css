@@ -151,6 +151,8 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
 .event-list { display: grid; gap: .5rem; margin-top: .75rem; }
 .event-list button { display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
 .event-list button small { opacity: .75; }
+.event-admin { margin-top: 1rem; padding-top: .5rem; border-top: 1px solid var(--line); }
+.event-admin h4 { margin: .3rem 0 0; }
 .top-actions { display: flex; gap: .5rem; flex-shrink: 0; }
 
 .banner {

@@ -184,6 +184,41 @@
       <h3>Welches Event?</h3>
       <p class="muted">Gilt nur für dieses Gerät.</p>
       <div id="eventList" class="event-list"></div>
+      <div id="eventAdmin" class="event-admin" hidden>
+        <h4>Events verwalten</h4>
+        <div id="eventAdminList" class="event-list"></div>
+        <div class="dlg-actions two">
+          <button value="close" class="btn">Schließen</button>
+          <button id="newEventBtn" type="button" class="btn primary">+ Neues Event</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="eventEditDialog">
+    <form id="eventEditForm" method="dialog" novalidate>
+      <h3 id="eventEditTitle"></h3>
+      <label class="field">
+        Name
+        <input id="eventName" maxlength="60" autocomplete="off">
+      </label>
+      <label class="field">
+        Untertitel (optional)
+        <input id="eventSubtitle" maxlength="80" autocomplete="off">
+      </label>
+      <label class="check">
+        <input id="eventActive" type="checkbox">
+        Aktiv (an den Kassen wählbar)
+      </label>
+      <label id="eventCopyField" class="check">
+        <input id="eventCopy" type="checkbox">
+        <span id="eventCopyLabel"></span>
+      </label>
+      <p id="eventError" class="error" hidden></p>
+      <div class="dlg-actions two">
+        <button value="cancel" class="btn">Abbrechen</button>
+        <button value="save" class="btn primary">Speichern</button>
+      </div>
     </form>
   </dialog>
 

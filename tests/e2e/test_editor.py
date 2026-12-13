@@ -257,3 +257,128 @@ def test_vorhandenen_artikel_hinzufuegen(page, base_url, wm):
     assert layout_rows(wm)[-1] == ("eierlikoer", "Liköre")
     page.click("#pickItemBtn")
     expect(page.locator("#pickList button")).to_have_count(1)
+
+
+def open_events(page):
+    page.click("#brand")
+    expect(page.locator("#eventDialog")).to_be_visible()
+    expect(page.locator("#eventAdmin")).to_be_visible()
+
+
+def fill_event(page, name=None, subtitle=None, active=None, copy=None):
+    expect(page.locator("#eventEditDialog")).to_be_visible()
+    if name is not None:
+        page.fill("#eventName", name)
+    if subtitle is not None:
+        page.fill("#eventSubtitle", subtitle)
+    if active is not None:
+        page.set_checked("#eventActive", active)
+    if copy is not None:
+        page.set_checked("#eventCopy", copy)
+    page.click("#eventEditDialog button[value=save]")
+
+
+def test_kasse_kann_events_nicht_verwalten(page, base_url, wm):
+    open_kasse(page, base_url, wm)
+    login(page)
+    expect(page.locator("#syncDialog")).to_be_hidden()
+    page.click("#brand")                                # nur ein Event → nichts zu wählen
+    expect(page.locator("#eventDialog")).to_be_hidden()
+    wm.events.append(dict(SF))
+    page.reload()
+    page.click("#brand")                                # jetzt zwei Events → wählen ja, verwalten nein
+    expect(page.locator("#eventDialog")).to_be_visible()
+    expect(page.locator("#eventAdmin")).to_be_hidden()
+    expect(page.locator("#newEventBtn")).to_be_hidden()
+
+
+def test_neues_event_mit_kopierter_anordnung(page, base_url, wm):
+    open_admin(page, base_url, wm, edit=False)
+    open_events(page)                                   # Admin: auch bei nur einem Event
+    page.click("#newEventBtn")
+    expect(page.locator("#eventCopyField")).to_be_visible()
+    fill_event(page, name="Sommerfest 2027", subtitle="Am Gerätehaus", copy=True)
+    expect(page.locator("#eventEditDialog")).to_be_hidden()
+    expect(page.locator("#eventDialog")).to_be_hidden()
+    expect(page.locator("#title")).to_have_text("Sommerfest 2027")            # Gerät wechselt aufs neue Event
+    assert tiles(page) == ["kinderpunsch", "gluehwein-rot", "brettchen"]
+    until(page, "KasseSync.status().adminPending === 0")
+    assert [n for n, _p in wm.admin_calls] == ["save_event", "save_layout"]
+    ev = next(e for e in wm.events if e["id"] == "sommerfest-2027")
+    assert (ev["name"], ev["subtitle"], ev["active"]) == ("Sommerfest 2027", "Am Gerätehaus", True)
+    assert layout_rows(wm, "sommerfest-2027") == layout_rows(wm)
+
+
+def test_neues_leeres_event_und_artikel_dazu(page, base_url, wm):
+    open_admin(page, base_url, wm)
+    page.click("#eventsBtn")
+    page.click("#newEventBtn")
+    fill_event(page, name="Hoffest", copy=False)
+    expect(page.locator("#title")).to_have_text("Hoffest")
+    assert tiles(page) == []
+    page.click("#newItemBtn")
+    expect(page.locator("#itemNewCatField")).to_be_visible()                  # noch keine Kategorie
+    fill_item(page, name="Bratwurst", price="3", new_category="Essen")
+    assert tiles(page) == ["bratwurst"]
+    until(page, "KasseSync.status().adminPending === 0")
+    assert layout_rows(wm, "hoffest") == [("bratwurst", "Essen")]
+    assert layout_rows(wm) == [("kinderpunsch", "Warm"), ("gluehwein-rot", "Warm"), ("brettchen", "Schnaps")]
+
+
+def test_event_umbenennen_deaktivieren_und_wieder_aktivieren(page, base_url, wm):
+    wm.events.append(dict(SF))
+    page.sb = wm
+    open_kasse(page, base_url, wm)
+    page.click('#eventList [data-event="weihnachtsmarkt"]')     # Auswahl zuerst (sonst verdeckt sie alles)
+    admin_login(page)
+    open_events(page)
+    page.click('#eventAdminList [data-edit-event="sommerfest"]')
+    expect(page.locator("#eventCopyField")).to_be_hidden()
+    expect(page.locator("#eventName")).to_have_value("Sommerfest")
+    fill_event(page, name="Sommerfest 2026", active=False)
+    expect(page.locator("#eventList button")).to_have_count(1)                # nur noch ein aktives
+    expect(page.locator('#eventAdminList [data-edit-event="sommerfest"]')).to_contain_text("inaktiv")
+    until(page, "KasseSync.status().adminPending === 0")
+    sf = next(e for e in wm.events if e["id"] == "sommerfest")
+    assert (sf["name"], sf["active"]) == ("Sommerfest 2026", False)
+    page.click('#eventAdminList [data-edit-event="sommerfest"]')
+    fill_event(page, active=True)
+    expect(page.locator("#eventList button")).to_have_count(2)
+    until(page, "KasseSync.status().adminPending === 0")
+    assert next(e for e in wm.events if e["id"] == "sommerfest")["active"] is True
+
+
+def test_event_name_wird_geprueft(page, base_url, wm):
+    open_admin(page, base_url, wm, edit=False)
+    open_events(page)
+    page.click("#newEventBtn")
+    fill_event(page, name="   ")
+    expect(page.locator("#eventError")).to_contain_text("Name")
+    assert admin_box(page) == []
+    page.click("#eventEditDialog button[value=cancel]")
+    expect(page.locator("#eventEditDialog")).to_be_hidden()
+
+
+def test_erstes_event_uebernimmt_bisherige_preisliste(page, base_url, sb):
+    page.sb = sb                                        # Tabellen da, aber noch kein Event
+    open_admin(page, base_url, sb)
+    expect(page.locator("#menu")).to_contain_text("Kein Event")
+    page.click("#eventsBtn")
+    page.click("#newEventBtn")
+    fill_event(page, name="Weihnachtsmarkt", copy=True)
+    expect(page.locator("#title")).to_have_text("Weihnachtsmarkt")
+    assert categories(page) == ["Heißes & Warmes", "Liköre"]
+    until(page, "KasseSync.status().adminPending === 0")
+    assert layout_rows(sb) == [("gluehwein-rot", "Heißes & Warmes"), ("kinderpunsch", "Heißes & Warmes"), ("brettchen", "Liköre")]
+
+
+def test_xss_im_eventnamen_im_editor(page, base_url, wm):
+    open_admin(page, base_url, wm, edit=False)
+    open_events(page)
+    page.click("#newEventBtn")
+    fill_event(page, name=XSS, subtitle=XSS, copy=False)
+    expect(page.locator("#title")).to_have_text(XSS)
+    open_events(page)
+    expect(page.locator("#eventAdminList")).to_contain_text(XSS)
+    assert page.evaluate("window.__xss") is None
+    assert page.locator("img[src=x]").count() == 0
