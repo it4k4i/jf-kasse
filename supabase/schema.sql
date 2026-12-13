@@ -268,6 +268,172 @@ create policy "sales: eigene IDs fuer Duplikat-Pruefung" on public.sales
 
 -- Keine UPDATE/DELETE-Policies auf sales → für Clients gesperrt.
 
+-- =====================================================================
+--  Admin: Artikel, Events und Anordnung bearbeiten (nur Rolle admin,
+--  nur über diese Funktionen). Offline-fähig: jede Änderung trägt den
+--  Zeitpunkt p_changed_at, an dem sie am Gerät gemacht wurde. Die letzte
+--  Änderung gewinnt; ältere oder doppelt gesendete werden ignoriert
+--  (Rückgabe false), damit die Warteschlange gefahrlos wiederholen kann.
+-- =====================================================================
+alter table public.menu_items add column if not exists changed_at timestamptz not null default '-infinity';
+alter table public.events add column if not exists changed_at timestamptz not null default '-infinity';
+alter table public.events add column if not exists layout_changed_at timestamptz not null default '-infinity';
+
+create or replace function kasse_private.check_admin_change(p_changed_at timestamptz)
+returns void
+language plpgsql
+stable
+set search_path = ''
+as $$
+begin
+  if not kasse_private.is_admin() then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  if p_changed_at is null or p_changed_at > now() + interval '1 day' then
+    raise exception 'invalid changed_at' using errcode = '22023';
+  end if;
+end
+$$;
+revoke all on function kasse_private.check_admin_change(timestamptz) from public, anon;
+grant execute on function kasse_private.check_admin_change(timestamptz) to authenticated;
+
+create or replace function public.kasse_admin_save_item(
+  p_id text, p_name text, p_note text, p_price_cents int, p_pfand int, p_active boolean, p_changed_at timestamptz)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  applied boolean;
+begin
+  perform kasse_private.check_admin_change(p_changed_at);
+  insert into public.menu_items as m (id, category, name, note, price_cents, pfand, active, changed_at)
+  values (p_id, 'Sonstiges', btrim(p_name), nullif(btrim(p_note), ''), p_price_cents, p_pfand, p_active, p_changed_at)
+  on conflict (id) do update
+    set name = excluded.name, note = excluded.note, price_cents = excluded.price_cents,
+        pfand = excluded.pfand, active = excluded.active, changed_at = excluded.changed_at
+    where m.changed_at < excluded.changed_at
+  returning true into applied;
+  return coalesce(applied, false);
+end
+$$;
+
+create or replace function public.kasse_admin_save_event(
+  p_id text, p_name text, p_subtitle text, p_active boolean, p_changed_at timestamptz)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  applied boolean;
+begin
+  perform kasse_private.check_admin_change(p_changed_at);
+  insert into public.events as e (id, name, subtitle, active, changed_at)
+  values (p_id, btrim(p_name), nullif(btrim(p_subtitle), ''), p_active, p_changed_at)
+  on conflict (id) do update
+    set name = excluded.name, subtitle = excluded.subtitle, active = excluded.active,
+        changed_at = excluded.changed_at
+    where e.changed_at < excluded.changed_at
+  returning true into applied;
+  return coalesce(applied, false);
+end
+$$;
+
+-- Strikte Prüfung einer Anordnung: [{"item_id", "category", "sort"}, …]
+create or replace function kasse_private.valid_layout(layout jsonb)
+returns boolean
+language plpgsql
+immutable
+set search_path = ''
+as $$
+declare
+  e jsonb;
+begin
+  if layout is null or jsonb_typeof(layout) <> 'array' or jsonb_array_length(layout) > 500 then
+    return false;
+  end if;
+  for e in select value from jsonb_array_elements(layout) loop
+    if jsonb_typeof(e) <> 'object' then return false; end if;
+    if (select array_agg(k order by k) from jsonb_object_keys(e) k)
+       is distinct from array['category','item_id','sort'] then
+      return false;
+    end if;
+    if jsonb_typeof(e->'item_id') <> 'string' or jsonb_typeof(e->'category') <> 'string' then return false; end if;
+    if jsonb_typeof(e->'sort') <> 'number' or (e->>'sort') !~ '^[0-9]{1,6}$' then return false; end if;
+  end loop;
+  return true;
+end
+$$;
+revoke all on function kasse_private.valid_layout(jsonb) from public, anon;
+grant execute on function kasse_private.valid_layout(jsonb) to authenticated;
+
+-- p_layout: [{"item_id": text, "category": text, "sort": int}, …] – ersetzt die
+-- komplette Anordnung des Events.
+create or replace function public.kasse_admin_save_layout(
+  p_event_id text, p_layout jsonb, p_changed_at timestamptz)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  last_change timestamptz;
+begin
+  perform kasse_private.check_admin_change(p_changed_at);
+  select ev.layout_changed_at into last_change from public.events ev where ev.id = p_event_id for update;
+  if not found then
+    raise exception 'unknown event' using errcode = '23503';
+  end if;
+  if not kasse_private.valid_layout(p_layout) then
+    raise exception 'invalid layout' using errcode = '22023';
+  end if;
+  if last_change >= p_changed_at then
+    return false;
+  end if;
+
+  delete from public.event_items where event_id = p_event_id;
+  insert into public.event_items (event_id, item_id, category, sort)
+    select p_event_id, l.item_id, btrim(l.category), l.sort
+    from jsonb_to_recordset(p_layout) as l(item_id text, category text, sort int);
+  update public.events set layout_changed_at = p_changed_at where id = p_event_id;
+  return true;
+end
+$$;
+
+-- Alles, auch Ausgeblendetes – damit der Admin es wieder einblenden kann
+create or replace function public.kasse_admin_catalog()
+returns jsonb
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+begin
+  if not kasse_private.is_admin() then
+    raise exception 'not allowed' using errcode = '42501';
+  end if;
+  return jsonb_build_object(
+    'items', coalesce((select jsonb_agg(to_jsonb(m) order by m.sort, m.name) from public.menu_items m), '[]'::jsonb),
+    'events', coalesce((select jsonb_agg(to_jsonb(e) order by e.name) from public.events e), '[]'::jsonb),
+    'event_items', coalesce((select jsonb_agg(to_jsonb(x) order by x.event_id, x.sort) from public.event_items x), '[]'::jsonb));
+end
+$$;
+
+revoke all on function
+  public.kasse_admin_save_item(text, text, text, int, int, boolean, timestamptz),
+  public.kasse_admin_save_event(text, text, text, boolean, timestamptz),
+  public.kasse_admin_save_layout(text, jsonb, timestamptz),
+  public.kasse_admin_catalog()
+  from public, anon;
+grant execute on function
+  public.kasse_admin_save_item(text, text, text, int, int, boolean, timestamptz),
+  public.kasse_admin_save_event(text, text, text, boolean, timestamptz),
+  public.kasse_admin_save_layout(text, jsonb, timestamptz),
+  public.kasse_admin_catalog()
+  to authenticated;
+
 -- ---------------------------------------------------------------------
 -- Auswertungen (nur im Dashboard / SQL-Editor sichtbar)
 -- ---------------------------------------------------------------------
