@@ -12,6 +12,7 @@
   const UNLOCK_KEY = `${PREFIX}:unlocked`;
   const THEME_KEY = "jfw-kasse:theme"; // Dark Mode gilt überall gleich
   const CHECK_KEY = `${PREFIX}:checklist`; // Abhaken an/aus (nur dieses Gerät)
+  const EVENT_KEY = `${PREFIX}:event`; // gewähltes Event (nur dieses Gerät)
   const PFAND_ID = "__pfand";
   const RETURN_ID = "__return";
   const MENU_REFRESH_MS = 5 * 60 * 1000;
@@ -49,7 +50,8 @@
   let basePfand = 100;
 
   function setMenu(newMenu, pfandCents) {
-    const valid = Core.validateMenu(newMenu);
+    // Ein Event darf (noch) leer sein, die alte Preisliste nicht
+    const valid = Array.isArray(newMenu) && !newMenu.length && currentEvent ? [] : Core.validateMenu(newMenu);
     if (!valid) return false;
     menu = valid;
     items = new Map();
@@ -300,6 +302,7 @@
         priceOf,
         pfandCents: pfandPrice(),
         device: Sync.device().name,
+        eventId: currentEvent && currentEvent.id,
       });
       Sync.record(sale);
     }
@@ -352,7 +355,7 @@
     render();
   });
 
-  /* ---------------- Events ---------------- */
+  /* ---------------- Bedienung ---------------- */
 
   $("#menu").addEventListener("click", (e) => {
     const t = e.target.closest(".tile");
@@ -582,8 +585,78 @@
 
   async function refreshMenu() {
     const data = await Sync.fetchMenu();
-    if (data && setMenu(data.menu, data.pfandCents)) render();
+    if (data && applyData(data)) render();
   }
+
+  /* ---------------- Events ---------------- */
+  // Mehrere Events können gleichzeitig aktiv sein; jedes Gerät wählt eins.
+  // Ohne Events (ältere Datenbank) gilt die bisherige Preisliste.
+
+  let catalog = null;
+  let currentEvent = null;
+
+  function showTitle(title, subtitle) {
+    $("#title").textContent = title || "";
+    $("#subtitle").textContent = subtitle || "";
+  }
+
+  const eventChoices = () => (catalog ? Core.activeEvents(catalog) : []);
+
+  /** Daten aus Supabase/Speicher übernehmen. false = nichts Brauchbares dabei */
+  function applyData(data) {
+    catalog = data.catalog && Core.activeEvents(data.catalog).length ? data.catalog : null;
+    const events = eventChoices();
+    if (!events.length) {
+      currentEvent = null;
+      showTitle(CONFIG.title, CONFIG.subtitle);
+      return setMenu(data.menu, data.pfandCents);
+    }
+    if (data.pfandCents != null) basePfand = data.pfandCents;
+    const saved = storage.get(EVENT_KEY);
+    const ev = events.find((e) => e.id === saved) || (events.length === 1 ? events[0] : null);
+    selectEvent(ev);
+    if (!ev) askEvent();
+    return true;
+  }
+
+  function selectEvent(ev) {
+    currentEvent = ev;
+    if (!ev) { showTitle("Event wählen", ""); setMenu([], null); return; }
+    storage.set(EVENT_KEY, ev.id);
+    showTitle(ev.name, ev.subtitle);
+    setMenu(Core.menuForEvent(catalog, ev.id) || [], null);
+  }
+
+  const eventDlg = $("#eventDialog");
+
+  /** Auswahl zeigen – erst wenn die Kasse entsperrt ist (sonst verdeckt sie die PIN) */
+  function askEvent() {
+    if ($("#app").hidden || eventDlg.open) return;
+    const list = eventChoices().map((ev) => {
+      const b = el("button", "btn");
+      b.value = ev.id;
+      b.dataset.event = ev.id;
+      b.append(el("strong", null, ev.name));
+      if (ev.subtitle) b.append(el("small", null, ev.subtitle));
+      return b;
+    });
+    $("#eventList").replaceChildren(...list);
+    eventDlg.showModal();
+  }
+
+  $("#eventList").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-event]");
+    const ev = b && eventChoices().find((x) => x.id === b.dataset.event);
+    if (!ev) return;
+    clearSale();
+    selectEvent(ev);
+    render();
+  });
+
+  // Ohne gewähltes Event lässt sich die Auswahl nicht wegklicken
+  eventDlg.addEventListener("cancel", (e) => { if (!currentEvent) e.preventDefault(); });
+
+  $("#brand").addEventListener("click", () => { if (eventChoices().length > 1) askEvent(); });
 
   /* ---------------- Passwort ---------------- */
   // Reine Client-Sperre (statische Seite): hält Unbefugte vom Bedienen ab.
@@ -664,6 +737,7 @@
     $("#lock").hidden = true;
     $("#app").hidden = false;
     requestWakeLock();
+    if (catalog && !currentEvent) askEvent();
   }
 
   $("#lockBtn").addEventListener("click", () => {
@@ -727,9 +801,6 @@
 
   /* ---------------- Start ---------------- */
 
-  $("#title").textContent = CONFIG.title;
-  $("#subtitle").textContent = CONFIG.subtitle;
-
   if (PREVIEW) {
     // Unübersehbar markieren, damit niemand am Markt die Testversion benutzt
     const bar = el("div", "preview-banner", `VORSCHAU · ${PREVIEW} · Testdaten`);
@@ -741,7 +812,8 @@
 
   // 1. Sofort starten: zuletzt geladene Preisliste, sonst items.js
   const cached = Sync.cachedMenu();
-  if (!(cached && setMenu(cached.menu, cached.pfandCents))) {
+  if (!(cached && applyData(cached))) {
+    showTitle(CONFIG.title, CONFIG.subtitle);
     setMenu(window.MENU, Core.toCents(CONFIG.pfand));
   }
   if (cached && cached.pfandCents == null) basePfand = Core.toCents(CONFIG.pfand);

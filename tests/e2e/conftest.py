@@ -63,6 +63,9 @@ class FakeSupabase:
     def __init__(self):
         self.rows = [dict(r) for r in DEFAULT_ROWS]
         self.pfand_cents = 100
+        self.events = []           # leer = keine Events → Kasse wie bisher
+        self.event_items = []
+        self.events_missing = False     # altes Schema ohne Tabelle events
         self.sales = {}            # id → Verkauf (wie DB mit Primärschlüssel)
         self.requests = []         # (method, path, headers, body)
         self.offline = False
@@ -148,6 +151,13 @@ class FakeSupabase:
 
         if url.path == "/rest/v1/menu_items" and req.method == "GET":
             return self._json(route, 200, self.rows)
+        if url.path in ("/rest/v1/events", "/rest/v1/event_items") and req.method == "GET":
+            if self.events_missing:
+                return self._json(route, 404, {"code": "42P01", "message": "relation does not exist"})
+            if url.path == "/rest/v1/events":
+                return self._json(route, 200, [e for e in self.events if e.get("active", True)])
+            active = {e["id"] for e in self.events if e.get("active", True)}
+            return self._json(route, 200, [x for x in self.event_items if x["event_id"] in active])
         if url.path == "/rest/v1/settings" and req.method == "GET":
             return self._json(route, 200, [{"key": "pfand_cents", "value": self.pfand_cents}])
 
@@ -186,7 +196,7 @@ class FakeSupabase:
             batch = json.loads(body)
             assert isinstance(batch, list)
             for s in batch:
-                assert set(s) == {"id", "sold_at", "device", "items", "pfand_count", "returns_count", "pfand_cents", "total_cents"}
+                assert set(s) - {"event_id"} == {"id", "sold_at", "device", "items", "pfand_count", "returns_count", "pfand_cents", "total_cents"}
                 assert UUID_RE.match(s["id"])
             if self.fail_sales_status and not self.store_then_fail:
                 return self._json(route, self.fail_sales_status, {"message": "kaputt"})
@@ -279,6 +289,19 @@ def login(page, password="richtig", user="kasse@test.de"):
 def tap(page, item_id, times=1):
     for _ in range(times):
         page.click(f'[data-id="{item_id}"]')
+
+
+@pytest.fixture(params=[{"width": 390, "height": 844}, {"width": 1180, "height": 820}], ids=["handy", "tablet"])
+def page(browser, request):
+    """Kasse auf Handy- und Tablet-Größe, mit Coverage und Prüfung auf JS-Fehler/fremde Hosts."""
+    ctx = browser.new_context(viewport=request.param, has_touch=True, locale="de-DE", service_workers="block")
+    p = ctx.new_page()
+    cdp = start_coverage(ctx, p)
+    yield p
+    collect_coverage(cdp)
+    assert not getattr(p, "errors", []), f"JavaScript-Fehler: {p.errors}"
+    assert not getattr(p, "foreign", []), f"Anfrage an fremden Host: {p.foreign}"
+    ctx.close()
 
 
 @pytest.fixture(scope="session")

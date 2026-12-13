@@ -7,22 +7,10 @@ import json
 import pytest
 from playwright.sync_api import expect
 
-from conftest import PIN, SB, collect_coverage, enter_pin, login, open_kasse, reject_pin, start_coverage, tap
+from conftest import PIN, SB, enter_pin, login, open_kasse, reject_pin, tap
 
 XSS = '<img src=x onerror="window.__xss=1">'
 XSS2 = "<script>window.__xss=2</script>"
-
-
-@pytest.fixture(params=[{"width": 390, "height": 844}, {"width": 1180, "height": 820}], ids=["handy", "tablet"])
-def page(browser, request):
-    ctx = browser.new_context(viewport=request.param, has_touch=True, locale="de-DE", service_workers="block")
-    p = ctx.new_page()
-    cdp = start_coverage(ctx, p)
-    yield p
-    collect_coverage(cdp)
-    assert not getattr(p, "errors", []), f"JavaScript-Fehler: {p.errors}"
-    assert not getattr(p, "foreign", []), f"Anfrage an fremden Host: {p.foreign}"
-    ctx.close()
 
 
 def total(page):

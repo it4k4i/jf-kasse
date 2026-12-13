@@ -35,10 +35,10 @@
 
   <div id="app" class="app" hidden>
     <header class="topbar">
-      <div class="brand">
+      <button id="brand" class="brand" type="button" aria-label="Event wechseln">
         <h1 id="title"></h1>
         <span id="subtitle"></span>
-      </div>
+      </button>
       <div class="top-actions">
         <button id="syncBtn" class="btn ghost icon sync" type="button" aria-label="Synchronisierung" hidden>
           <span class="dot"></span><span id="syncCount" class="sync-count"></span>
@@ -112,6 +112,14 @@
         <button value="cancel" class="btn">Abbrechen</button>
         <button value="save" class="btn primary">Speichern</button>
       </div>
+    </form>
+  </dialog>
+
+  <dialog id="eventDialog">
+    <form id="eventForm" method="dialog" novalidate>
+      <h3>Welches Event?</h3>
+      <p class="muted">Gilt nur für dieses Gerät.</p>
+      <div id="eventList" class="event-list"></div>
     </form>
   </dialog>
 

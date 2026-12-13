@@ -286,26 +286,34 @@
     const menu = Core.validateMenu(c.menu);
     if (!menu) return null;
     status.menuFetchedAt = Number.isFinite(c.fetchedAt) ? c.fetchedAt : null;
-    return { menu, pfandCents: Core.validatePfandCents(c.pfandCents), fetchedAt: status.menuFetchedAt };
+    const catalog = c.catalog == null ? null : Core.validateCatalog(c.catalog);
+    return { menu, pfandCents: Core.validatePfandCents(c.pfandCents), catalog, fetchedAt: status.menuFetchedAt };
   }
 
   async function fetchMenu() {
     if (!enabled) return null;
     try {
-      const [r1, r2] = await Promise.all([
+      const [r1, r2, r3, r4] = await Promise.all([
         request("/rest/v1/menu_items?select=id,category,name,note,price_cents,pfand,sort&active=is.true&order=sort.asc,name.asc"),
         request("/rest/v1/settings?select=key,value&key=eq.pfand_cents"),
+        request("/rest/v1/events?select=id,name,subtitle,active"),
+        request("/rest/v1/event_items?select=event_id,item_id,category,sort"),
       ]);
       if (!r1.ok) throw new Error(`HTTP ${r1.status}`);
-      const menu = Core.menuFromRows(await r1.json());
+      const rows = await r1.json();
+      const menu = Core.menuFromRows(rows);
       if (!menu) return null; // leere/ungültige Liste → lokale behalten
+      // Ältere Datenbank ohne Events → Kasse wie bisher (catalog = null)
+      const catalog = r3.ok && r4.ok && Array.isArray(rows)
+        ? Core.validateCatalog({ items: rows, events: await r3.json(), eventItems: await r4.json() })
+        : null;
       let pfandCents = null;
       if (r2.ok) {
         const rows = await r2.json();
         const row = Array.isArray(rows) ? rows.find((r) => r && r.key === "pfand_cents") : null;
         if (row) pfandCents = Core.validatePfandCents(row.value);
       }
-      const data = { menu, pfandCents, fetchedAt: Date.now() };
+      const data = { menu, pfandCents, catalog, fetchedAt: Date.now() };
       ls.set(K.menu, data);
       status.menuFetchedAt = data.fetchedAt;
       emit();

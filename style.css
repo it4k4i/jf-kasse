@@ -141,9 +141,16 @@ a.btn { display: inline-flex; align-items: center; justify-content: center; text
   background: var(--brown);
   color: #fff;
 }
-.brand { min-width: 0; }
-.brand h1 { margin: 0; font-size: 1.1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand {
+  min-width: 0; display: flex; flex-direction: column; align-items: flex-start;
+  padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.brand h1 { max-width: 100%; margin: 0; font-size: 1.1rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .brand span { font-size: .8rem; opacity: .75; }
+
+.event-list { display: grid; gap: .5rem; margin-top: .75rem; }
+.event-list button { display: flex; flex-direction: column; align-items: flex-start; text-align: left; }
+.event-list button small { opacity: .75; }
 .top-actions { display: flex; gap: .5rem; flex-shrink: 0; }
 
 .banner {
@@ -368,8 +375,7 @@ dialog h3 { margin: 0 0 .2rem; }
   .top-actions .btn .long { display: none; }
   .top-actions .btn .short { display: inline; }
   .top-actions .btn { padding: .35rem .55rem; }
-  .brand { display: none; }
-  .topbar { justify-content: flex-end; }
+  .brand h1 { font-size: .85rem; }
   .mobile-bar { gap: .5rem; padding-left: .75rem; padding-right: .75rem; }
   .mobile-bar .arrow { display: none; }
   .mobile-bar span { font-size: .85rem; }
